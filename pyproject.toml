@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vibezoo"
+version = "0.6.0"
+requires-python = ">=3.10"
+description = "Attach to VibeZoo worlds, train policies and reproduce evaluation runs"
+readme = "README.md"
+dependencies = ["numpy>=1.23", "Pillow>=9", "requests>=2.28"]
+
+[project.urls]
+Homepage = "https://vibezoo.world"
+Repository = "https://github.com/VibeZoo-World/VibeZoo_SDK"
+Issues = "https://github.com/VibeZoo-World/VibeZoo_SDK/issues"
+Documentation = "https://github.com/VibeZoo-World/VibeZoo_SDK#readme"
+
+[project.optional-dependencies]
+web = ["playwright>=1.40"]
+physics = ["mujoco>=3.2"]
+video = ["imageio-ffmpeg>=0.4"]
+
+[project.scripts]
+vibezoo = "vibezoo.__main__:main"
+
+[tool.setuptools]
+packages = ["vibezoo"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+vibezoo = ["templates/*", "templates/vibezoo/*", "templates/vibezoo/agents/*"]
