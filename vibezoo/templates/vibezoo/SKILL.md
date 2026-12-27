@@ -5,7 +5,7 @@ description: Generate, adapt, evaluate and share VibeZoo simulation environments
 
 # VibeZoo
 
-Understand the requested world, agent body, sensors, actions and success conditions. Use the local SDK and the available DCC tools to solve the task. Install the [Python SDK](https://github.com/VibeZoo-World/VibeZoo_SDK) with `python -m pip install git+https://github.com/VibeZoo-World/VibeZoo_SDK.git@v0.6.0`. For Web projects install the web extra and run `python -m playwright install chromium`.
+Understand the requested world, agent body, sensors, actions and success conditions. Use the local SDK and the available DCC tools to solve the task. Install the [Python SDK](https://github.com/VibeZoo-World/VibeZoo_SDK) with `python -m pip install vibezoo`. For Web projects install the web extra and run `python -m playwright install chromium`.
 
 ## Build and inspect
 

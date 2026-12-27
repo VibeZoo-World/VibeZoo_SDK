@@ -4,21 +4,21 @@ Use [VibeZoo](https://vibezoo.world) to find a world, connect Python to a runnin
 
 ## Install
 
-Use Python 3.10 or later. To install version 0.6.0 from GitHub with pip and Git, run the following commands in a virtual environment.
+Install [vibezoo from PyPI](https://pypi.org/project/vibezoo/) in a Python 3.10+ virtual environment.
 
 ~~~console
-python -m pip install git+https://github.com/VibeZoo-World/VibeZoo_SDK.git@v0.6.0
+python -m pip install vibezoo
 vibezoo --help
 ~~~
 
-Without Git, install the wheel from [GitHub Releases](https://github.com/VibeZoo-World/VibeZoo_SDK/releases). The base install includes the CLI and Unreal client. The optional extras are `web` for Chromium, `physics` for MuJoCo and `video` for FFmpeg.
+The base install includes the CLI and Unreal client. The optional extras are `web` for Chromium, `physics` for MuJoCo and `video` for FFmpeg.
 
 ## Run a browser experiment
 
 The following commands install the SDK with the web extra, start a new project and run two evaluations. They do not require a running Unreal Engine session.
 
 ~~~console
-python -m pip install "vibezoo[web] @ git+https://github.com/VibeZoo-World/VibeZoo_SDK.git@v0.6.0"
+python -m pip install "vibezoo[web]"
 python -m playwright install chromium
 vibezoo init campus
 vibezoo check campus
@@ -105,7 +105,7 @@ Use `--seed 1 --seed 2 --randomize` for seeded yaw and target-speed variations. 
 vibezoo init courtyard --variant courtyard
 vibezoo train campus courtyard --seed 1 --seed 2 --out training
 vibezoo eval campus courtyard --task visual_navigation --weights training/policy.json --randomize --seed 123 --out test
-python -m pip install "vibezoo[physics] @ git+https://github.com/VibeZoo-World/VibeZoo_SDK.git@v0.6.0"
+python -m pip install "vibezoo[physics]"
 vibezoo eval courtyard --engine mujoco --policy oracle --out physics
 ~~~
 
