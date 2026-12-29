@@ -96,6 +96,25 @@ class UnrealZooTargetCase(unittest.TestCase):
         with vibezoo.make(self.world, receipt=self.receipt, config=self.config) as plain:
             self.assertNotIn('target_actor', plain.spec)
 
+    def test_reset_avoids_names_reserved_until_unreal_gc(self):
+        options = {'crowd':[dict(position=[0,100,90], heading=0, speed=70)]}
+        reserved = set()
+        with vibezoo.make(self.world, target_actor='uz-animal-03', clock='ticks') as env:
+            driver = env._driver
+            for _ in range(3):
+                old = set(driver.actors.values())
+                self.commands.clear()
+                env.reset(options=options)
+                current = set(driver.actors.values())
+                self.assertEqual(set(driver.actors), {'player', 'target', 'ped0'})
+                self.assertTrue(reserved.isdisjoint(current))
+                reserved.update(current)
+                first_spawn = next(i for i,cmd in enumerate(self.commands)
+                                   if cmd.startswith('vset /objects/spawn_from_path '))
+                for name in old:
+                    self.assertIn(f'vset /object/{name}/destroy', self.commands[:first_spawn])
+                self.assertIn(f"vbp {driver.actors['target']} set_animal_app 3", self.commands)
+
     def test_world_supplied_metahumans_and_explicit_core_target(self):
         save(self.config, self.cfg | dict(metahuman_apps=[1,2]))
         for actor, bp, update in [(None, METAHUMAN, 'set_app 2'), ('uz-human-12', PERSON, 'set_app 12'),
@@ -315,8 +334,12 @@ class SDKCase(unittest.TestCase):
     def test_resumable_publisher(self):
         file = self.root/'scene.zip'
         project.pack(self.world,file)
-        with self.assertRaises(ValueError):
+        with patch('vibezoo.publish._upload') as send:
+            # Gate hosts the original ZIP even when the author has no source link.
             publish(file,name='Example',sharing='source',sim_ready=False,phrase='dummy')
+            send.assert_called_once()
+            self.assertIs(send.call_args.args[1]['public_archive'], True)
+            self.assertFalse(send.call_args.args[1]['sim_ready'])
         with patch('vibezoo.publish.requests.Session') as session:
             request = session.return_value.__enter__.return_value.request
             def reply(data):
@@ -325,9 +348,11 @@ class SDKCase(unittest.TestCase):
                 return obj
             request.side_effect=[reply(dict(id='f'*48,state='receiving',offset=11)),
                                  reply(dict(id='f'*48,state='queued',offset=file.stat().st_size))]
-            result=publish(file,name='Example',sharing='binary',sim_ready=True,task='Navigation',phrase='dummy')
+            result=publish(file,name='Example',sharing='binary',phrase='dummy')
             self.assertEqual(result['state'],'queued')
-            self.assertEqual(request.call_args_list[0].kwargs['json']['task'],'Navigation')
+            payload=request.call_args_list[0].kwargs['json']
+            self.assertIs(payload['sim_ready'],False)
+            self.assertTrue({'task','platform','request'}.isdisjoint(payload))
             self.assertFalse(request.call_args.kwargs['allow_redirects'])
             self.assertEqual(request.call_args.kwargs['data'],file.read_bytes()[11:])
 
@@ -372,7 +397,7 @@ class SDKCase(unittest.TestCase):
                 z.writestr('sculpture.data',private)
             with self.assertRaisesRegex(ValueError,'Protected UnrealZoo'):
                 publish(archive, name='Example', sharing='source', source_url='https://example.org/scene.zip',
-                        sim_ready=True, phrase='dummy')
+                        phrase='dummy')
             session.assert_not_called()
             archive.unlink()
             normal = self.world/'Content'/'CustomSmartLocomotion'/'BP_Character.uasset'
@@ -395,7 +420,7 @@ class SDKCase(unittest.TestCase):
             z.write(nested, 'vendor.zip')
         with patch('vibezoo.publish.requests.Session') as session:
             with self.assertRaisesRegex(ValueError,'Protected UnrealZoo'):
-                publish(archive, name='Example', sharing='binary', sim_ready=True, phrase='dummy')
+                publish(archive, name='Example', sharing='binary', phrase='dummy')
             archive.unlink()
             with zipfile.ZipFile(nested,'w') as z:
                 z.writestr('assets/surface.png', b'fixture')

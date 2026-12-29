@@ -1,24 +1,25 @@
 """Validate Unreal delivery platform without assuming the SDK runs on the UE host."""
 import sys
 
-PLATFORMS = ('windows', 'linux', 'macos')
+PLATFORMS = ('windows', 'linux')
 
 def platform_of(value):
     if value is None:
         return 'windows'
     if value not in PLATFORMS:
-        raise ValueError('Platform must be windows, linux or macos')
+        raise ValueError('Platform must be windows or linux')
     return value
 
 def recommended_platform():
-    if sys.platform == 'darwin':
-        return 'macos'
-    return 'linux' if sys.platform.startswith('linux') else 'windows'
+    """Suggest a native target only if the current host has one."""
+    if sys.platform.startswith('linux'):
+        return 'linux'
+    if sys.platform == 'win32':
+        return 'windows'
+    return None
 
 def delivery_platform(manifest, receipt=None):
     target = platform_of(manifest.get('platform'))
-    if target == 'macos':
-        raise ValueError('macOS requests can queue, but native Core and launcher validation is pending')
     base = manifest.get('base')
     if isinstance(base, dict) and 'platform' in base and platform_of(base['platform']) != target:
         raise ValueError('Core and world platforms differ')

@@ -2,10 +2,13 @@
 import hashlib
 import io
 import json
+import lzma
 from pathlib import Path, PurePosixPath
 import re
 import struct
 import sys
+import tarfile
+import tempfile
 from urllib.parse import parse_qsl, unquote, urlsplit
 import zipfile
 import zlib
@@ -18,7 +21,11 @@ _ACTOR_DIRS = frozenset({
 })
 _CONTAINERS = {'.pak', '.utoc', '.ucas'}
 _RUNTIME_FILES = {'unrealzoo.uproject', 'unrealzoo.exe', 'unrealzoo_ue5_9_win64.zip', 'protected-assets.json'}
-_OPAQUE_ARCHIVES = ('.7z', '.rar', '.tar', '.tar.gz', '.tgz', '.tar.xz', '.txz', '.tar.bz2', '.tbz2', '.tar.zst')
+_OPAQUE_ARCHIVES = ('.7z', '.rar', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tar.zst')
+_TAR_XZ = ('.tar.xz', '.txz')
+_XZ_MAGIC = b'\xfd7zXZ\x00'
+_PACKED_LIMIT = 128 * 1024**2
+_EXPANDED_LIMIT = 512 * 1024**2
 
 # Length is only a cheap filter. Check the actual bytes even if renamed. Sync
 # these fingerprints when the authoring Blueprints, Tracking rigs or runtime change.
@@ -27,6 +34,7 @@ _KNOWN = {
     234322: '77f422299935eaed2d625a75bb33755bab2203b08127a9b7ea04547081d04b7e',  # BP_MetaHuman
     598552: '296d39a3065d334842a5b75a75e7647f614aa7f9ab641a9f9b0d198d9e6ebb70',  # BP_Drone_customized
     42647: '200072e772e3997c808666c4fc8e313d7cab51c05b98d5af973b5eaf30b3d54c',   # BP_UnitreeGo1
+    42069: '05ee0f3a862f73381cd2f6543d4602a63f6f2ed356a0d1770aae5b491ec675bc',   # BP_UnitreeG1
     42891: '79db9c32522ec63a65e1a58585573f36eb2f2463d0f945b350639f7e2ea37c82',   # ABP_Zoo_MH
     263999: '45b7394337af80795debb1575ae73d342759944db55677fd55e2e205ae45837f',  # IK_MH
     58413: 'cd509ea65585461be192cfbb5aeac09b84e17804474d41e97ab58081df4d995d',   # IK_Zoo
@@ -130,6 +138,53 @@ def _opaque(head):
     return head[257:263] in (b'ustar\0', b'ustar ')
 
 
+def _inspect_xz(name, stream):
+    """Verify one bounded XZ stream as data, never extracting paths to disk."""
+    decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=_PACKED_LIMIT)
+    with tempfile.SpooledTemporaryFile(max_size=8 * 1024**2) as decoded:
+        while not decoder.eof:
+            block = stream.read(1024**2) if decoder.needs_input else b''
+            if not block and decoder.needs_input:
+                raise ValueError(f'Incomplete XZ stream: {name}')
+            data = decoder.decompress(block, max_length=1024**2)
+            if decoded.tell() + len(data) > _EXPANDED_LIMIT:
+                raise ValueError(f'Unpack embedded XZ larger than 512 MiB expanded: {name}')
+            decoded.write(data)
+        if decoder.unused_data or stream.read(1):
+            raise ValueError(f'Unexpected data after XZ stream: {name}')
+        length = decoded.tell()
+        decoded.seek(0)
+        try:
+            archive = tarfile.open(fileobj=decoded, mode='r:')
+        except tarfile.ReadError:
+            if name.casefold().endswith(_TAR_XZ):
+                raise
+            # A standalone compressed data file (e.g. roads.pkl.xz). Inspect
+            # its raw contents too, even when the outer name has been changed.
+            decoded.seek(0)
+            inner = name[:-3] if name.casefold().endswith('.xz') else name
+            check_member(inner, length, lambda: decoded, nested=True)
+            return
+        with archive:
+            for item in archive:
+                path = item.name.replace('\\', '/')
+                if (path.startswith('/') or ':' in path or '..' in path.split('/')
+                        or protected_path(path) or item.issparse()):
+                    raise ValueError(f'Invalid or protected TAR path: {item.name}')
+                if item.isdir() and not item.size:
+                    continue
+                if (item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                        or item.size < 0 or item.offset_data + item.size > length):
+                    raise ValueError(f'Expected a regular TAR file: {item.name}')
+                check_member(path, item.size, lambda: archive.extractfile(item), nested=True)
+            # tarfile can stop at the first invalid header. Never silently
+            # accept a truncated archive or a second archive after the footer.
+            decoded.seek(archive.offset)
+            if length - archive.offset < 1024 or any(
+                    chunk.strip(b'\0') for chunk in iter(lambda: decoded.read(1024**2), b'')):
+                raise ValueError(f'Invalid TAR trailer: {name}')
+
+
 def check_member(name, size, opener, *, nested=False, cheap_seek=True):
     if protected_path(name):
         raise ValueError(f'Protected UnrealZoo content or compiled package in scene source: {name}')
@@ -157,9 +212,18 @@ def check_member(name, size, opener, *, nested=False, cheap_seek=True):
         elif cheap_seek or size <= 1024**2:
             stream.seek(size - 205)
             _reject_pak(stream.read(205), size)
+        if head.startswith(_XZ_MAGIC) or name.casefold().endswith(_TAR_XZ):
+            if nested or size > _PACKED_LIMIT:
+                raise ValueError(f'Unpack embedded XZ before submitting scene source: {name}')
+            stream.seek(0)
+            try:
+                _inspect_xz(name, stream)
+            except (lzma.LZMAError, tarfile.TarError, EOFError) as exc:
+                raise ValueError(f'Cannot inspect embedded XZ: {name}') from exc
+            return
         if not (name.casefold().endswith('.zip') or head.startswith(b'PK\x03\x04')):
             return
-        if nested or size > 128 * 1024**2:
+        if nested or size > _PACKED_LIMIT:
             raise ValueError(f'Unpack embedded ZIP before submitting scene source: {name}')
         try:
             stream.seek(0)
@@ -176,7 +240,7 @@ def check_archive(archive, *, nested=False):
     expanded = sum(item.file_size for item in files)
     if expanded >= 30 * 1024**3:
         raise ValueError('Unpacked project must be under 30 GiB')
-    if nested and expanded > 512 * 1024**2:
+    if nested and expanded > _EXPANDED_LIMIT:
         raise ValueError('Unpack embedded ZIPs larger than 512 MiB expanded before submission')
     for item in files:
         if item.flag_bits & 1:

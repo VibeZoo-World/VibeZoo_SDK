@@ -1,11 +1,27 @@
 ---
 name: vibezoo
-description: Generate, adapt, evaluate and share VibeZoo simulation environments. Use for Three.js scenes, UnrealZoo deployment, person following, visual navigation and reproducible experiments.
+description: Discover, download and share 3D assets in the VibeZoo Gallery. Use the SDK to create Three.js scenes or run reproducible UnrealZoo experiments.
 ---
 
 # VibeZoo
 
-Understand the requested world, agent body, sensors, actions and success conditions. Use the local SDK and the available DCC tools to solve the task. Install the [Python SDK](https://github.com/VibeZoo-World/VibeZoo_SDK) with `python -m pip install vibezoo`. For Web projects install the web extra and run `python -m playwright install chromium`.
+Search the [community 3D Gallery](https://vibezoo.world/gallery) for scenes, actors and objects. For original files use MCP `get_source_url` and download `download_url`. Open `source_url` for attribution. Runtime-only assets have no source download. Return the requested original with its attribution.
+
+Understand the requested world, agent body, sensors, actions and success conditions. Use the local SDK and the available DCC tools to solve the task. Install the [Python SDK](https://github.com/VibeZoo-World/VibeZoo_SDK) with `python -m pip install --upgrade vibezoo`. For Web projects install the web extra and run `python -m playwright install chromium`.
+
+Check `download_kind`, `original_status` and `archive_entries` with `get_source_url`. For `verified_parts` the site joins the author's files. The CLI verifies every part and the final SHA-256 when you save to `--output campus.blend`. For `repository_file`, keep the original extension and see `project_bundle_url` for dependencies. For `project_bundle` use `.zip`. Check `verified_entry` for the matching path, size and hash. `unverified_bundle` means the archive may lack the requested model. Check the contents before reporting success.
+
+`verified_recipe` restores one original from the author’s deduplicated chunks. Run `vibezoo source a-whu-luojia-s28 --output S28.blend`. Use the extension from `original_file.name` and retrieve dependencies separately.
+
+A `project_source` has code only. `different_release` links to a different edition via `full_project_url`. `generator_only` and `scripts_only` mean no matching model is available. Use `source_archive_url` only for explicit code requests with `--source-archive --output code.zip` or `source_archive=True` in Python. Never run the scripts automatically. If no file is available, report `download_unavailable_reason` or `source_page_status`. Keep attribution and terms. Return only the requested original or explain what is missing.
+
+## Upload a project
+
+Follow the [submission guide](https://vibezoo.world/submit.en.md) for repository or ZIP uploads.
+
+For files only, run `vibezoo source <asset_id>` to inspect links. Add `--output <filename>` to download. For an authorized public ModelScope or Hugging Face model or dataset, use MCP `import_archive` with the task phrase and the repository or ZIP URL. Use `import_github` for public GitHub repositories. In the SDK, pass the URL to `vibezoo upload` with `--sharing source`. The archive is fetched directly from the repository. A local ZIP is limited to 2 GB (2,000,000,000 bytes). Every new submission is public. Use `--sharing source` for direct ZIPs as well. After review, the ZIP is hosted publicly on ModelScope. Verified locations appear on the map. When showing a Gallery asset’s `recommendation_score`, use the label `Quality rating` and one decimal place, as in `Quality rating 4.5/5.0`. Owners can update metadata and photos using MCP `edit_asset` without replacing the archive or changing the asset ID. Prepare a clean copy containing only the author's editable scene and its authorized dependencies. Keep UnrealZoo Core, character assets, actor overlays and compiled containers out of source archives and source links. Refer to installed actors by ID or runtime path. Review nested archives and the actual contents of linked sources. If the SDK flags protected material, stop the upload and identify the dependency for the user. Preserve the original project.
+
+For project uploads, confirm licensing and consent to public sharing. Use `vibezoo pack campus scene.zip` and inspect the inventory. Run `vibezoo upload scene.zip --name Campus --sharing source`. At `listed`, return the Gallery link and stop.
 
 ## Build and inspect
 
@@ -13,13 +29,17 @@ For a new project start from `vibezoo init campus`. For existing scenes preserve
 
 Use `vibezoo check campus` for static diagnostics. Review the smallest failing region, repair it and check again. Record uncertainty in inferred mass, friction and dynamic behavior. Render actual frames. Check highlights, shadows, camera clipping, missing assets and stale frames yourself. Correct the cause in the scene or capture settings, then retest.
 
+## Package a Gallery scene for UE5
+
+Only when the user explicitly requests a UE5 package for an existing scene, use MCP `build_world` at https://vibezoo.world/mcp?lang=en, `POST /api/worlds` as documented in https://vibezoo.world/package.en.md, or `vibezoo package-ue5 <asset_id> --platform <platform> --task Tracking`. Keep the task phrase private. Follow the UE5 packaging task with `task_status` using the same phrase. Retrieve the world ZIP, matching Core and manifest only from the user’s own `ready` task. Preserve the manifest, SDK and engine versions, reproducible commands, seeds and failed cases. Rerun after any change to geometry, actors, sensors or scoring. Get the matching Core separately for UnrealCV and unrealzoo-gym. No UE editor is required.
+
 ## Evaluate
 
-For Unreal, choose the requested `platform` (`windows`, `linux` or `macos`). Older manifests without it mean Windows. Check `list_platforms` and filter `list_versions` by platform before offering replay. macOS builds can queue pending native Core and worker validation. When waiting, report the reason and preserve the target. Install the exact matching Core using the manifest installer, then run the manifest launcher: Windows `Launch-<chunk>.cmd`, Linux `sh Launch-<chunk>.sh --offscreen` (Linux launcher uses `VibeZoo/<chunk>/Launch.py`). The SDK attaches to the running world. Verify the platform, fresh receipt, map and port. Do not rerun a Windows experiment against a Linux world or vice versa. Attach the SDK to the running world before starting other controllers. For each task run a feasibility oracle, an observation-only policy and negative controls under identical seeds. Use a fresh output directory per invocation.
+For Unreal, use the requested `platform` (`windows` or `linux`). Older manifests without a platform mean Windows. Check `list_platforms` and keep the selected target. Reuse the user’s own UE5 package if it matches the current experiment. Otherwise ask them to confirm the target and task before requesting a UE5 package. Install the matching Core with the manifest installer. On Windows, run `Launch-<chunk>.cmd`. On Linux, run `sh Launch-<chunk>.sh --offscreen` (which uses `VibeZoo/<chunk>/Launch.py`). The SDK attaches to the running world. Verify the platform, fresh receipt, map and port. Do not rerun a Windows experiment against a Linux world or vice versa. Attach the SDK to the running world before starting other controllers. For each task run a feasibility oracle, an observation-only policy and negative controls under identical seeds. Use a fresh output directory per invocation.
 
-For a short third-person clip of a pedestrian and robot dog, use a matching Tracking release, SDK 0.5.0 or later and FFmpeg. After a fresh launch, run `vibezoo record . --target-actor uz-dog-20 --side right --video campus.mp4` in the manifest directory. Use a new filename each time. Try `--side left` if the camera is obstructed. Check both actors visually. Report the platform and file path. This captures character animation without quadruped dynamics and provides no tracking score.
+For a short third-person clip of a pedestrian and a cat, use the user’s UE5 Tracking package, SDK 0.5.0 or later and FFmpeg. After a fresh launch, run `vibezoo record . --target-actor uz-animal-03 --side right --video campus.mp4` in the manifest directory. Use a new filename each time. Try `--side left` if the camera is obstructed. Check both actors visually. Report the platform and file path. This captures character animation and provides no tracking score.
 
-When asked to follow a specific [UnrealZoo](https://unrealzoo.site/) appearance, look up its exact Gallery ID. Use a matching installed Tracking world and run `vibezoo eval . --engine unreal --task person_following --target-actor uz-animal-03 --clock ticks --policy vision --out follow-animal-03` with the selected ID from the manifest directory. Keep the cooked assets inside the packaged application. Report the resulting frames and scores as a new experiment. Robot dog appearances use character movement. Go1 MuJoCo control and MetaHuman need separate support.
+When asked to follow a specific [UnrealZoo](https://unrealzoo.site/) appearance, look up its exact Gallery ID. Use a matching installed Tracking world and run `vibezoo eval . --engine unreal --task person_following --target-actor uz-animal-03 --clock ticks --policy vision --out follow-animal-03` with the selected ID from the manifest directory. Keep the cooked assets inside the packaged application. Report the resulting frames and scores as a new experiment. Go1 MuJoCo control and MetaHuman need separate support.
 
 ~~~console
 vibezoo eval campus --policy oracle --seed 42 --out feasible
@@ -31,9 +51,3 @@ vibezoo replay stationary/world-00-trial-000 --gif failure.gif
 ~~~
 
 Inspect actual images, traces, identity errors and reset timing. Report failure, missing capabilities, unsupported clocks and environment errors separately. A successful oracle does not establish visual tracking quality. Keep privileged coordinates away from the visual policy. Report point-goal navigation separately from image-only control.
-
-## Share
-
-Use SDK 0.6.0 or later for source submissions. For an authorized public ModelScope or Hugging Face model or dataset, use MCP `import_archive` with the task phrase and the repository or ZIP URL. Use `import_github` for public GitHub repositories. In the SDK, pass the URL to `vibezoo publish` with `--sharing source`. Compute fetches the archive directly. A local ZIP is limited to 2 GB (2,000,000,000 bytes). If it is too large, ask for an authorized link or a smaller archive. Never make a private project public to meet a size limit. Prepare a clean copy containing only the author's editable scene and its authorized dependencies. Keep UnrealZoo Core, character assets, actor overlays and compiled containers out of source archives and source links. Refer to installed actors by ID or runtime path. Review nested archives and the actual contents of linked sources. If the SDK flags protected material, stop publication and identify the dependency for the user. Preserve the original project.
-
-For public retrieval use MCP at https://vibezoo.world/mcp?lang=en or the HTTPS flows in https://vibezoo.world/submit.en.md. Reuse published worlds when they fit. Confirm licensing, source disclosure and whether the user requests a new simulation build before publication. Use `vibezoo pack campus scene.zip` and inspect the inventory. Submit with `vibezoo publish ... --platform windows`, `--platform linux` or `--platform macos`. The default is Windows for compatibility. Publish only authorized material. Keep the task phrase private. Preserve the immutable manifest, SDK and engine versions, reproducible commands, seeds and failed cases. Rerun after any change to geometry, actors, sensors or scoring.

@@ -1,15 +1,27 @@
 # VibeZoo Python SDK
 
+Search the [community 3D Gallery](https://vibezoo.world/gallery) for scenes, actors and objects. For original files use MCP `get_source_url` and download `download_url`. Open `source_url` for attribution. Runtime-only assets have no source download. Return the requested original with its attribution.
+
 Use [VibeZoo](https://vibezoo.world) to find a world, connect Python to a running UnrealZoo session, or build a small browser environment for repeatable experiments.
 
 ## Install
 
-Install [vibezoo from PyPI](https://pypi.org/project/vibezoo/) in a Python 3.10+ virtual environment.
+Install the [PyPI package](https://pypi.org/project/vibezoo/) in a Python 3.10+ virtual environment. Version 0.7.0 adds the Gallery source command. The package includes the [VibeZoo Skill](https://github.com/VibeZoo-World/VibeZoo_SDK/blob/main/vibezoo/templates/vibezoo/SKILL.md).
 
 ~~~console
-python -m pip install vibezoo
+python -m pip install --upgrade vibezoo
 vibezoo --help
+vibezoo source a-emergent-stem-hello-robot
+vibezoo source a-emergent-stem-hello-robot --output robot.stl
 ~~~
+
+The first source call returns the attribution page and available download link. The second saves a new file. In Python, use `vibezoo.source("a-emergent-stem-hello-robot", output="robot.stl")` after importing vibezoo. No task or platform is involved.
+
+Check `download_kind`, `original_status` and `archive_entries` with `get_source_url`. For `verified_parts` the site joins the author's files. The CLI verifies every part and the final SHA-256 when you save to `--output campus.blend`. For `repository_file`, keep the original extension and see `project_bundle_url` for dependencies. For `project_bundle` use `.zip`. Check `verified_entry` for the matching path, size and hash. `unverified_bundle` means the archive may lack the requested model. Check the contents before reporting success.
+
+`verified_recipe` restores one original from the author’s deduplicated chunks. Run `vibezoo source a-whu-luojia-s28 --output S28.blend`. Use the extension from `original_file.name` and retrieve dependencies separately.
+
+A `project_source` has code only. `different_release` links to a different edition via `full_project_url`. `generator_only` and `scripts_only` mean no matching model is available. Use `source_archive_url` only for explicit code requests with `--source-archive --output code.zip` or `source_archive=True` in Python. Never run the scripts automatically. If no file is available, report `download_unavailable_reason` or `source_page_status`. Keep attribution and terms. Return only the requested original or explain what is missing.
 
 The base install includes the CLI and Unreal client. The optional extras are `web` for Chromium, `physics` for MuJoCo and `video` for FFmpeg.
 
@@ -18,7 +30,7 @@ The base install includes the CLI and Unreal client. The optional extras are `we
 The following commands install the SDK with the web extra, start a new project and run two evaluations. They do not require a running Unreal Engine session.
 
 ~~~console
-python -m pip install "vibezoo[web]"
+python -m pip install --upgrade "vibezoo[web]"
 python -m playwright install chromium
 vibezoo init campus
 vibezoo check campus
@@ -60,7 +72,7 @@ On Digital BNU G the independent SDK run used the measured route and a goal at s
 
 ## UnrealZoo tracking targets
 
-Use a published Tracking world with the matching packaged Core. Start its launcher in a fresh session. Run the SDK from the folder containing `manifest.json`. A Gallery ID fixes the appearance of the moving target. The tracker, crowd and installed world files stay unchanged.
+Use your UE5 Tracking package with the matching packaged Core. Start its launcher in a fresh session. Run the SDK from the folder containing `manifest.json`. A Gallery ID fixes the appearance of the moving target. The tracker, crowd and installed world files stay unchanged.
 
 ~~~console
 vibezoo eval . --engine unreal --task person_following --target-actor uz-animal-03 --policy vision --clock ticks --ticks 5 --seed 42 --out follow-animal-03
@@ -69,7 +81,7 @@ vibezoo replay follow-animal-03/world-00-trial-000 --rerun follow-animal-03-repe
 
 Python callers can use `vz.make(".", engine="unreal", task="person_following", target_actor="uz-animal-03", clock="ticks")`. Where the launcher already has a running controller, finish it and start a fresh session first.
 
-For a short third-person clip of a pedestrian and robot dog, use a matching Tracking release, SDK 0.5.0 or later and FFmpeg. After a fresh launch, run `vibezoo record . --target-actor uz-dog-20 --side right --video campus.mp4` in the manifest directory. Use a new filename each time. Try `--side left` if the camera is obstructed. Check both actors visually. Report the platform and file path. This captures character animation without quadruped dynamics and provides no tracking score.
+For a short third-person clip of a pedestrian and a cat, use a matching Tracking release, SDK 0.5.0 or later and FFmpeg. After a fresh launch, run `vibezoo record . --target-actor uz-animal-03 --side right --video campus.mp4` in the manifest directory. Use a new filename each time. Try `--side left` if the camera is obstructed. Check both actors visually. Report the platform and file path. This captures character animation and provides no tracking score.
 
 The camera follows the pair at 1280×720. Each sample checks both instance masks. The default 60 samples at 15 fps yield 4 seconds of silent playback. Adjust `--frames`, `--ticks` per captured frame and `--fps` separately. Playback speed is independent of simulated time.
 
@@ -79,11 +91,10 @@ Worlds that provide the additional MetaHuman Blueprint can declare `"metahuman_a
 | --- | --- |
 | `uz-human-01` through `uz-human-19` | Human |
 | `uz-animal-00` through `uz-animal-27` | Animal |
-| `uz-dog-20` through `uz-dog-33` | Robot dog with the character movement controller |
 
 For these appearance IDs the SDK currently checks the Windows world manifest against Core host `3e9f647167eab6d8` and its pinned archive digest before connecting. The installer verifies the actual files. These IDs select appearances already present in the packaged UE application. They provide no standalone model or source download. Go1 MuJoCo joint control and MetaHuman require separate runtime support. The SDK's `--engine mujoco` operates on simplified native projects.
 
-Each evaluation records the selected ID in its experiment, results and summary group. A live rerun restores the ID and checks that the world manifest and Track file still match the recorded digests. Supply a new launcher receipt with `--receipt` after a restart. Offline scoring only needs the saved episode. Inspect the frames, target mask and tracking metrics for each new combination. A published world's original verification covers its original run.
+Each evaluation records the selected ID in its experiment, results and summary group. A live rerun restores the ID and checks that the world manifest and Track file still match the recorded digests. Supply a new launcher receipt with `--receipt` after a restart. Offline scoring only needs the saved episode. Inspect the frames, target mask and tracking metrics for each new combination. The original verification applies only to the tested run.
 
 ## UE drone navigation
 
@@ -105,21 +116,38 @@ Use `--seed 1 --seed 2 --randomize` for seeded yaw and target-speed variations. 
 vibezoo init courtyard --variant courtyard
 vibezoo train campus courtyard --seed 1 --seed 2 --out training
 vibezoo eval campus courtyard --task visual_navigation --weights training/policy.json --randomize --seed 123 --out test
-python -m pip install "vibezoo[physics]"
+python -m pip install --upgrade "vibezoo[physics]"
 vibezoo eval courtyard --engine mujoco --policy oracle --out physics
 ~~~
 
 The train example updates a shared Q table from the point-goal sensor and reward, writing training.json and policy.json. Use held-out seeds for evaluation. MuJoCo builds a velocity-controlled body with simulated contacts and segmentations from the template boxes. Mass, friction and movement are approximations. It supports experiments on a planar base or a flying body proxy. It does not model calibrated wheels, rotors or grasping.
 
-## Publish
+## Upload a project
 
-With SDK 0.6.0 you can submit a public repository or ZIP link. Set VIBEZOO_PHRASE and run `vibezoo publish "https://huggingface.co/datasets/OWNER/REPO/resolve/main/urban.zip" --sharing source --no-sim-ready`. The same command accepts a ModelScope model or dataset URL, or a public GitHub repository root. Compute downloads the files directly. For ModelScope or Hugging Face, a repository URL selects the root scene.zip or a single ZIP. Supply a specific file link for other archives. Check the returned task with MCP task_status.
+Follow the [submission guide](https://vibezoo.world/submit.en.md) for repository or ZIP uploads. Confirm that everyone may reuse the project and its dependencies. Sign in at [Upload](https://vibezoo.world/upload?lang=en#agent) and set `VIBEZOO_PHRASE` to the task phrase for this submission. Choose one of the following commands.
 
-Local ZIPs can be up to 2 GB (2,000,000,000 bytes). Expanded projects must be under 30 GiB. Only use public hosting with permission to disclose the source. A local upload never switches to a public provider automatically.
+~~~console
+vibezoo upload "https://huggingface.co/datasets/OWNER/REPO/resolve/main/urban.zip" --sharing source
+vibezoo upload scene.zip --name Campus --sharing source
+~~~
 
- Keep the editable scene in its own directory. Leave Core, installed worlds, actor packages and UnrealZoo character assets in the separate runtime. Scene configuration can refer to an installed actor by ID or path. The SDK checks source paths, selected content digests and container signatures before packing and again before uploading an existing ZIP. Cooked Pak and IoStore containers are excluded from source submissions. Unpack RAR, 7z and tar backups for review. An embedded ZIP, including ZIP-based formats such as USDZ, can be one level deep and up to 128 MiB stored or 512 MiB expanded. The SDK checks explicit source URLs locally and does not inspect the contents behind a link. Review the inventory and origin even after these checks pass.
+For a public project, use the root URL of a GitHub repository or a ModelScope or Hugging Face model or dataset. VibeZoo retrieves the files directly. For ModelScope and Hugging Face, a repository URL selects the root `scene.zip` or a single ZIP. Supply a specific file link for other archives.
 
-Review the archive inventory, confirm redistribution rights and set VIBEZOO_PHRASE in your session. Run `vibezoo publish scene.zip --name Campus --sharing binary --sim-ready --task Tracking --platform windows` to submit to Gate. Use `--platform linux` or `--platform macos` for the other targets. macOS requests queue pending native Core and worker acceptance. The default remains Windows for compatibility; CLI help suggests the current host. Choose `--no-sim-ready` for intake only. For a public source include `--sharing source --source-url <https-link>`. A retry with the same ZIP and phrase resumes at the Gate offset. Monitor the returned task through MCP task_status.
+For a local ZIP, review its contents first. The upload limit is 2 GB (2,000,000,000 bytes). Expanded projects must be under 30 GiB. After review, VibeZoo hosts the original ZIP publicly on ModelScope. Use `--source-url <https-link>` to credit an existing project. To resume an interrupted upload, retry with the same ZIP and phrase.
+
+In Python, use `vibezoo.upload("scene.zip", name="Campus", sharing="source")`. Check the submission with MCP `task_status` using the same phrase. When the status is `listed`, share the Gallery link. This completes the upload.
+
+Keep the editable scene in its own directory. Leave Core, installed worlds, actor packages and UnrealZoo character assets in the separate runtime. Scene configuration can refer to an installed actor by ID or path. The SDK checks source paths, selected content digests and container signatures before packing and again before uploading an existing ZIP. Cooked Pak and IoStore containers are excluded from source submissions. Unpack RAR, 7z and tar backups for review. An embedded ZIP, including ZIP-based formats such as USDZ, can be one level deep and up to 128 MiB stored or 512 MiB expanded. The SDK checks explicit source URLs locally and does not inspect the contents behind a link. Review the inventory and origin even after these checks pass.
+
+## Package a Gallery scene for UE5
+
+Use the [packaging guide](https://vibezoo.world/package.en.md). Sign in at [VibeZoo](https://vibezoo.world/upload?lang=en#agent) and set `VIBEZOO_PHRASE` to the task phrase for this UE5 package. Select a scene ID from the Gallery and choose `windows` or `linux`.
+
+```console
+vibezoo package-ue5 a-pat-astra-fallingwater --platform linux --task Tracking
+```
+
+The equivalent Python call is `vibezoo.package_ue5("a-pat-astra-fallingwater", platform="linux", task="Tracking")` after `import vibezoo`. Both send a request to `POST /api/worlds`. Agents can use MCP `build_world`. Follow your own job with MCP `task_status` and the same task phrase. Only when it reaches `ready`, retrieve that job’s manifest, world ZIP and matching Core from the task result. Keep the manifest for repeat runs. Choose a new task phrase for another UE5 package. Get the matching Core separately for UnrealCV and unrealzoo-gym. No UE editor is required.
 
 ## Replay video and pushing
 
@@ -175,3 +203,7 @@ Monthly UTC counts deduplicate the world, version, task and rule combination acr
 ## Development tests
 
 From a clone of this repository, run `python -m pip install -e .` and `python -B -m unittest discover -s tests`. Install the physics extra for contact and training tests. Set `VZ_SDK_WEB=1` with the web extra and Chromium installed to include the browser template, pinned dependency download, crossing pedestrians, failure replay and navigation.
+
+## Releasing the SDK
+
+Update the version in `pyproject.toml` and `vibezoo/__init__.py` together. Push the commit to `main` and check the [workflow results](https://github.com/VibeZoo-World/VibeZoo_SDK/actions/workflows/publish.yml). Push a matching `vX.Y.Z` tag on the tested commit to release. GitHub Actions builds the source archive and wheel, checks their metadata and tests the installed wheel on Python 3.10 and 3.14. The PyPI job uses trusted publishing through the `pypi` environment and uploads the tested artifacts only when the tag matches the package version.

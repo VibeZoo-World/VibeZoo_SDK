@@ -31,7 +31,7 @@ TEMPLATES = Path(__file__).parent/'templates'
 
 
 def _cache_dependency(target, data):
-    # Publish only complete files. Read-only home directories still support online init.
+    # Cache only complete files. Read-only home directories still support online init.
     pending = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -192,7 +192,7 @@ def check(path):
                 if intersects(p,p,w,radius):
                     errors.append(dict(field=f'safe_start[{i}]', wall=j, location=p, issue='Body intersects wall'))
     if not cfg.get('license') or cfg['license'].startswith('Set your'):
-        warnings.append('Specify project license and confirm source and binary redistribution rights before publishing')
+        warnings.append('Specify project license and confirm source and binary redistribution rights before uploading')
     names = [o['id'] for o in cfg.get('geometry',[])]
     if len(names) != len(set(names)):
         errors.append(dict(field='geometry',issue='Object IDs must be unique'))

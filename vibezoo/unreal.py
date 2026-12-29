@@ -39,7 +39,7 @@ def validate_target_actor(actor, manifest, cfg):
         raise ValueError('Unknown UnrealZoo tracking appearance. Use a human, dog or animal Gallery ID.')
     # Early Tracking exports omitted task from the Track JSON. The manifest is authoritative.
     if manifest.get('task') != 'Tracking' or cfg.get('task', 'Tracking') != 'Tracking':
-        raise ValueError('Target appearance requires a published Tracking world and matching Track configuration')
+        raise ValueError('Target appearance requires an exported Tracking world and matching Track configuration')
     base = manifest.get('base')
     if (manifest.get('host') != ACTOR_HOST or not isinstance(base, dict)
             or base.get('host') != ACTOR_HOST or base.get('sha256') != ACTOR_CORE_SHA256):
@@ -156,6 +156,10 @@ class Unreal:
             self.paused = False
         for actor in list(self.actors.values()):
             self.cv(f'vset /object/{actor}/destroy')
+        # UE reserves destroyed UObject names until garbage collection. A reset
+        # can spawn immediately by using fresh names for the next episode.
+        if self.actors:
+            self.prefix = 'VZSDK' + uuid.uuid4().hex[:10]
         self.actors.clear()
         self.colors.clear()
 

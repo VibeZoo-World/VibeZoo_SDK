@@ -1,4 +1,4 @@
-"""Gate publisher. Uses only authorized scene intake and resumable transfer."""
+"""Submit public projects to VibeZoo or request UE5 packages for Gallery scenes."""
 import base64
 import hashlib
 import os
@@ -15,20 +15,46 @@ from .platforms import platform_of
 
 
 MAX_DIRECT_BYTES = 2_000_000_000
+UPLOAD_MIGRATION = ('Upload the project first. Once listed, use its Gallery ID and a new task phrase '
+                    'with vibezoo package-ue5 or vibezoo.package_ue5(). No request was sent.')
+__all__ = ['upload','export']
 
 
-def publish(archive, *, name='', sharing, sim_ready, source_url=None, task='Tracking', kind='model',
-            author='', request='', site='https://vibezoo.world', phrase=None, platform='windows'):
-    """Register a public project URL or stream a local ZIP through Gate."""
-    platform = platform_of(platform)
+def _task_phrase(site, phrase):
     phrase = phrase or os.environ.get('VIBEZOO_PHRASE', '')
     endpoint = urlsplit(site)
     if not phrase or (site != 'https://vibezoo.world' and endpoint.hostname not in ('127.0.0.1','localhost')):
-        raise ValueError('Use VIBEZOO_PHRASE and the official Gate or a local test instance')
-    if sharing not in ('binary','source') or not isinstance(sim_ready,bool):
-        raise ValueError('Confirm both sharing terms and build intent')
-    spec = dict(name=name, kind=kind, description='', task=task, request=request, sharing=sharing,
-                sim_ready=sim_ready, author=author, platform=platform)
+        raise ValueError('Use VIBEZOO_PHRASE with https://vibezoo.world or a local test instance')
+    return phrase
+
+
+def export(asset_id, *, platform, task='Tracking', request='', author='',
+           site='https://vibezoo.world', phrase=None):
+    """Request a UE5 package for a Gallery scene. Follow this task with MCP task_status."""
+    if not isinstance(asset_id,str) or not re.fullmatch(r'[a-z0-9_-]{1,90}',asset_id):
+        raise ValueError('Provide a Gallery asset ID')
+    if platform is None:
+        raise ValueError('Choose a target platform for this UE5 package')
+    if task not in ('Tracking','Navigation'):
+        raise ValueError('Choose Tracking or Navigation')
+    spec = dict(asset_id=asset_id, platform=platform_of(platform), task=task, request=request, author=author)
+    return _upload(None, spec, site, _task_phrase(site,phrase), '/api/worlds')
+
+
+def upload(archive, *, name='', sharing, source_url=None, kind='model', author='',
+           site='https://vibezoo.world', phrase=None, **legacy):
+    """Add a public project URL or a local ZIP to the Gallery."""
+    # Older clients sent inactive options even for a listing-only submission.
+    if legacy:
+        unknown = legacy.keys() - {'sim_ready', 'task', 'request', 'platform'}
+        if unknown:
+            raise TypeError('Unexpected upload argument: ' + sorted(unknown)[0])
+        if legacy.get('sim_ready') is not False:
+            raise ValueError(UPLOAD_MIGRATION)
+    phrase = _task_phrase(site, phrase)
+    if sharing not in ('binary','source'):
+        raise ValueError('Use sharing="source" for a public project')
+    spec = dict(name=name, kind=kind, description='', sharing=sharing, sim_ready=False, author=author)
     if isinstance(archive, str) and '://' in archive:
         if sharing != 'source' or source_url:
             raise ValueError('Public imports require --sharing source. Supply only the project URL.')
@@ -41,8 +67,10 @@ def publish(archive, *, name='', sharing, sim_ready, source_url=None, task='Trac
         return _upload(None, dict(spec, url=archive), site, phrase, endpoint)
     if not name:
         raise ValueError('A local ZIP requires --name')
-    if bool(source_url) != (sharing == 'source'):
-        raise ValueError('Only source sharing requires a public source_url')
+    if sharing == 'source':
+        spec['public_archive'] = True
+    elif source_url:
+        raise ValueError('Legacy binary uploads cannot specify a public URL')
     if source_url:
         check_source_url(source_url)
         spec['source_url'] = source_url
@@ -67,6 +95,10 @@ def publish(archive, *, name='', sharing, sim_ready, source_url=None, task='Trac
         return _upload(src, spec, site, phrase)
 
 
+# Preserve imports in scripts written before the upload command.
+publish = upload
+
+
 def _upload(src, spec, site, phrase, endpoint='/api/intake'):
     with requests.Session() as session:
         session.trust_env = False
@@ -74,7 +106,9 @@ def _upload(src, spec, site, phrase, endpoint='/api/intake'):
         def call(method, path, **kwargs):
             response = session.request(method, site+path, timeout=(10,150), allow_redirects=False, **kwargs)
             if not response.ok or response.is_redirect:
-                raise RuntimeError(f'Gate {method} {path}: HTTP {response.status_code}. Retry with the same file and phrase.')
+                if response.status_code == 400 and spec.get('sharing')=='binary':
+                    raise ValueError('New projects require --sharing source for public reuse. Binary is for legacy jobs only.')
+                raise RuntimeError(f'VibeZoo {method} {path} returned HTTP {response.status_code}. Retry with the same request and phrase.')
             return response.json()
         info = call('POST', endpoint, json=spec)
         if src is None:

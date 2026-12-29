@@ -7,9 +7,35 @@ import sys
 from .experiments import evaluate, replay
 
 
+class _CLI(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        # Accept the former command in scripts without advertising it in help.
+        args = sys.argv[1:] if args is None else list(args)
+        if args and args[0] == 'publish':
+            args = ['upload', *args[1:]]
+        elif args and args[0] == 'export':
+            args = ['package-ue5', *args[1:]]
+        if args and args[0] == 'upload':
+            if '--sim-ready' in args:
+                from .publish import UPLOAD_MIGRATION
+                self.error(UPLOAD_MIGRATION)
+            if '--no-sim-ready' in args:
+                # Discard inactive defaults sent by older listing-only scripts.
+                legacy = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+                legacy.add_argument('--no-sim-ready', action='store_true')
+                for key in ('--platform', '--task', '--request'):
+                    legacy.add_argument(key)
+                _, args = legacy.parse_known_args(args)
+        return super().parse_args(args,namespace)
+
+
 def parser():
-    parser = argparse.ArgumentParser(prog='vibezoo')
+    parser = _CLI(prog='vibezoo')
     cmds = parser.add_subparsers(dest='cmd', required=True)
+    original = cmds.add_parser('source', help='Show the source page or download a public original')
+    original.add_argument('asset_id', help='Gallery ID of a scene, actor or object')
+    original.add_argument('--source-archive', action='store_true', help='Explicitly save the separate source code ZIP, without a Blender model')
+    original.add_argument('--output', help='Save the original to a new file. Omit to print links only.')
     run = cmds.add_parser('eval', help='Run a policy across scenes and seeds')
     run.add_argument('worlds', nargs='+')
     run.add_argument('--out', required=True)
@@ -39,7 +65,7 @@ def parser():
     shot = cmds.add_parser('record', help='Film two animated characters in an already launched Tracking world')
     shot.add_argument('world')
     shot.add_argument('--video', dest='video_path', required=True)
-    shot.add_argument('--target-actor', default='uz-dog-20')
+    shot.add_argument('--target-actor', default='uz-animal-03')
     shot.add_argument('--side', choices=['left','right'], default='right')
     shot.add_argument('--frames', type=int, default=60)
     shot.add_argument('--ticks', type=int, default=3)
@@ -52,19 +78,21 @@ def parser():
     package = cmds.add_parser('pack')
     package.add_argument('path')
     package.add_argument('output')
-    publish = cmds.add_parser('publish')
-    publish.add_argument('archive', help='Local ZIP up to 2 GB or a public ModelScope, Hugging Face or GitHub URL')
-    publish.add_argument('--name', default='', help='Display name (required for a local ZIP)')
-    publish.add_argument('--author', default='')
-    publish.add_argument('--sharing', choices=['source','binary'], required=True)
-    publish.add_argument('--source-url')
-    publish.add_argument('--sim-ready', action=argparse.BooleanOptionalAction, required=True)
-    publish.add_argument('--kind', choices=['model','ue','blend'], default='model')
-    publish.add_argument('--task', choices=['Tracking','Navigation'], default='Tracking')
-    from .platforms import PLATFORMS, recommended_platform
-    publish.add_argument('--platform', choices=PLATFORMS, default='windows',
-                         help=f'Target runtime (default windows for compatibility; this host suggests {recommended_platform()})')
-    publish.add_argument('--request',default='')
+    upload = cmds.add_parser('upload',help='Add a public source project to the Gallery')
+    upload.add_argument('archive', help='Local ZIP up to 2 GB or a public ModelScope, Hugging Face or GitHub URL')
+    upload.add_argument('--name', default='', help='Display name (required for a local ZIP)')
+    upload.add_argument('--author', default='')
+    upload.add_argument('--sharing', choices=['source','binary'], required=True,
+                         help='Use source for public projects. Binary is only for resuming previous jobs.')
+    upload.add_argument('--source-url')
+    upload.add_argument('--kind', choices=['model','ue','blend'], default='model')
+    from .platforms import PLATFORMS
+    export = cmds.add_parser('package-ue5',help='Package a Gallery scene as a UE5 binary for your target platform')
+    export.add_argument('asset_id', help='Scene ID from the Gallery')
+    export.add_argument('--platform',choices=PLATFORMS,required=True)
+    export.add_argument('--author',default='')
+    export.add_argument('--task', choices=['Tracking','Navigation'], default='Tracking')
+    export.add_argument('--request',default='')
     train = cmds.add_parser('train')
     train.add_argument('worlds', nargs='+')
     train.add_argument('--out',required=True)
@@ -104,6 +132,10 @@ def main():
                 raise ValueError('Multiple worlds require separate configs and receipts in each world')
             result = evaluate(**{k:v for k,v in args.items() if k!='seed'}, seeds=args['seed'] or [42])
             passed = result['passed'] == len(result['episodes'])
+        elif cmd == 'source':
+            from .original import source
+            result = source(**args)
+            passed = True
         elif cmd == 'record':
             from .record import record
             result = record(**args)
@@ -115,9 +147,9 @@ def main():
             from . import project
             result = getattr(project, cmd)(**args)
             passed = result.get('ok',True)
-        elif cmd == 'publish':
-            from .publish import publish
-            result = publish(**args)
+        elif cmd in ('upload','package-ue5'):
+            from . import export, upload
+            result = (upload if cmd=='upload' else export)(**args)
             passed = True
         elif cmd == 'train':
             from .training import train

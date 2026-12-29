@@ -1,7 +1,6 @@
-"""Platform agreement across the CLI, publisher, runtime and replay."""
+"""Platform agreement across the CLI, packaging, runtime and replay."""
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,7 +10,7 @@ from vibezoo.__main__ import parser
 from vibezoo.env import checksum, make
 from vibezoo.experiments import replay, save
 from vibezoo.platforms import delivery_platform, platform_of, recommended_platform
-from vibezoo.publish import publish
+from vibezoo import package_ue5
 
 
 class PlatformTests(unittest.TestCase):
@@ -22,28 +21,29 @@ class PlatformTests(unittest.TestCase):
 
     def test_default_windows_and_cli_target(self):
         cli = parser()
-        args = ['publish', 'scene.zip', '--name', 'x', '--sharing', 'binary', '--sim-ready']
         self.assertEqual(platform_of(None), 'windows')
-        self.assertEqual(cli.parse_args(args).platform, 'windows')
-        for target in ('linux', 'macos'):
-            self.assertEqual(cli.parse_args([*args, '--platform', target]).platform, target)
+        for target in ('windows', 'linux'):
+            args = cli.parse_args(['package-ue5', 'a-campus', '--platform', target])
+            self.assertEqual(args.platform, target)
         with self.assertRaises(ValueError):
             platform_of('mac')
-        with patch('sys.platform', 'darwin'):
-            self.assertEqual(recommended_platform(), 'macos')
-        with self.assertRaisesRegex(ValueError, 'macOS'):
-            delivery_platform({'platform': 'macos'})
-        with patch('sys.platform', 'linux'):
-            self.assertEqual(recommended_platform(), 'linux')
+        for host, expected in [('win32', 'windows'), ('linux', 'linux'), ('darwin', None)]:
+            with self.subTest(host=host), patch('sys.platform', host):
+                self.assertEqual(recommended_platform(), expected)
 
-    def test_publish_platform_on_wire(self):
-        path = self.root / 'scene.zip'
-        with zipfile.ZipFile(path, 'w') as archive:
-            archive.writestr('scene.gltf', '{}')
-        with patch('vibezoo.publish._upload') as upload:
-            for platform in ('windows', 'linux', 'macos'):
-                publish(path, name='scene', sharing='binary', sim_ready=True, phrase='test', platform=platform)
-                self.assertEqual(upload.call_args.args[1]['platform'], platform)
+    def test_unsupported_platforms_rejected_in_delivery(self):
+        for manifest, receipt in [({'platform': 'macos'}, None),
+                                  ({'base': {'platform': 'macos'}}, None),
+                                  ({}, {'platform': 'macos'})]:
+            with self.subTest(manifest=manifest, receipt=receipt), self.assertRaisesRegex(ValueError, 'windows or linux'):
+                delivery_platform(manifest, receipt)
+
+    def test_package_platform_on_wire(self):
+        with patch('vibezoo.publish._upload') as send:
+            for platform in ('windows', 'linux'):
+                package_ue5('a-campus', phrase='test', platform=platform)
+                self.assertEqual(send.call_args.args[1]['platform'], platform)
+                self.assertEqual(send.call_args.args[-1], '/api/worlds')
 
     def test_delivery_platform_and_mixed_payload(self):
         core = 'UnrealEnv/Core'

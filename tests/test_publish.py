@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from vibezoo.__main__ import parser
 from vibezoo.hub_url import download_url, parse_url
-from vibezoo.publish import MAX_DIRECT_BYTES, publish
+from vibezoo.publish import MAX_DIRECT_BYTES, publish, upload
 
 
 class HubUrlTests(unittest.TestCase):
@@ -44,22 +44,59 @@ class PublishTests(unittest.TestCase):
                 request = session.return_value.__enter__.return_value.request
                 request.return_value.is_redirect = False
                 request.return_value.json.return_value = {'state': 'queued'}
-                args = vars(parser().parse_args([
-                    'publish', url, '--sharing', 'source', '--no-sim-ready', '--platform', 'linux',
-                ]))
+                args = vars(parser().parse_args(['upload', url, '--sharing', 'source']))
                 args.pop('cmd')
-                result = publish(**args, phrase='test')
+                result = upload(**args, phrase='test')
                 self.assertEqual(result, {'state': 'queued'})
                 request.assert_called_once()
                 self.assertEqual(request.call_args.args, ('POST', 'https://vibezoo.world' + endpoint))
                 body = request.call_args.kwargs['json']
                 self.assertEqual(body['url'], url)
-                self.assertEqual(body['platform'], 'linux')
+                self.assertTrue({'platform', 'task', 'request'}.isdisjoint(body))
                 self.assertEqual(body['sharing'], 'source')
                 self.assertIs(body['sim_ready'], False)
                 self.assertNotIn('phrase', body)
                 self.assertNotIn('data', request.call_args.kwargs)
                 self.assertIs(request.call_args.kwargs['allow_redirects'], False)
+
+    def test_local_zip_defaults_to_gallery_and_ignores_inactive_package_fields(self):
+        with tempfile.TemporaryDirectory() as folder, patch('vibezoo.publish._upload') as send:
+            path = Path(folder) / 'campus.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('scene.gltf', '{}')
+            for options in ({}, dict(sim_ready=False, platform='linux', task='Navigation', request='Walk')):
+                with self.subTest(options=options):
+                    upload(path, name='Campus', sharing='source', phrase='test', **options)
+                    spec = send.call_args.args[1]
+                    self.assertIs(spec['sim_ready'], False)
+                    self.assertIs(spec['public_archive'], True)
+                    self.assertTrue({'platform', 'task', 'request'}.isdisjoint(spec))
+
+    def test_legacy_explicit_listing_flags_are_ignored(self):
+        url = 'https://github.com/example/campus'
+        with patch('vibezoo.publish._upload') as send:
+            args = vars(parser().parse_args([
+                'publish', url, '--sharing', 'source', '--no-sim-ready',
+                '--platform', 'linux', '--task', 'Navigation', '--request', 'Walk',
+            ]))
+            args.pop('cmd')
+            publish(**args, phrase='test')
+            spec = send.call_args.args[1]
+            self.assertIs(spec['sim_ready'], False)
+            self.assertTrue({'platform', 'task', 'request'}.isdisjoint(spec))
+
+    def test_removed_upload_options_never_start_a_job(self):
+        with patch('vibezoo.publish.requests.Session') as http:
+            for project in ('missing.zip', 'https://github.com/example/campus',
+                            'https://huggingface.co/datasets/example/campus',
+                            'https://modelscope.cn/models/example/campus'):
+                for options in (dict(sim_ready=True), dict(sim_ready=True, task='Navigation', platform='linux'),
+                                dict(platform='windows'), dict(task='Tracking'), dict(request='Walk')):
+                    with self.subTest(project=project, options=options), self.assertRaisesRegex(ValueError,'package-ue5'):
+                        upload(project, name='Campus', sharing='source', phrase='test', **options)
+            with self.assertRaises(TypeError):
+                upload('missing.zip', sharing='source', phrase='test', misspelled='Walk')
+            http.assert_not_called()
 
     def test_invalid_urls_and_conflicting_terms_are_rejected_locally(self):
         base = 'https://huggingface.co/example/campus'
@@ -84,7 +121,7 @@ class PublishTests(unittest.TestCase):
             path = Path(folder) / 'campus.zip'
             with zipfile.ZipFile(path, 'w') as archive:
                 archive.writestr('scene.gltf', '{}')
-            args = dict(sharing='binary', sim_ready=True, phrase='test')
+            args = dict(sharing='source', phrase='test')
             with self.assertRaisesRegex(ValueError, '--name'):
                 publish(path, **args)
             # Scale the limit down to the actual fixture instead of writing a 2 GB file.

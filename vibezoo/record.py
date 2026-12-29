@@ -86,8 +86,8 @@ def match_exposure(driver, original, frame, bias, method='manual'):
     return best[2], best[1]
 
 
-def record(world, video_path, target_actor='uz-dog-20', *, side='right', frames=60, ticks=3, fps=15, receipt=None):
-    """Stage a demonstration. No observations, metrics or benchmark results are published."""
+def record(world, video_path, target_actor='uz-animal-03', *, side='right', frames=60, ticks=3, fps=15, receipt=None):
+    """Stage a demonstration without reporting observations, metrics or benchmark results."""
     if not 2 <= frames <= 3000 or not 1 <= fps <= 60:
         raise ValueError('Use 2–3000 frames and a playback rate of 1–60 fps')
     target = Path(video_path)
