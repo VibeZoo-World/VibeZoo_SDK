@@ -7,7 +7,7 @@ description: Discover, download and share 3D assets in the VibeZoo Gallery. Use 
 
 Search the [community 3D Gallery](https://vibezoo.world/gallery) for scenes, actors and objects. For original files use MCP `get_source_url` and download `download_url`. Open `source_url` for attribution. Runtime-only assets have no source download. Return the requested original with its attribution.
 
-Understand the requested world, agent body, sensors, actions and success conditions. Use the local SDK and the available DCC tools to solve the task. Install the [Python SDK](https://github.com/VibeZoo-World/VibeZoo_SDK) with `python -m pip install --upgrade vibezoo`. For Web projects install the web extra and run `python -m playwright install chromium`.
+Understand the requested world, agent body, sensors, actions and success conditions. Use the local SDK and the available DCC tools to solve the task. When the Python SDK is needed, install or update it from [PyPI](https://pypi.org/project/vibezoo/) with `pip install --upgrade vibezoo`. For browser experiments also run `pip install "playwright>=1.40"` and `python -m playwright install chromium`.
 
 Check `download_kind`, `original_status` and `archive_entries` with `get_source_url`. For `verified_parts` the site joins the author's files. The CLI verifies every part and the final SHA-256 when you save to `--output campus.blend`. For `repository_file`, keep the original extension and see `project_bundle_url` for dependencies. For `project_bundle` use `.zip`. Check `verified_entry` for the matching path, size and hash. `unverified_bundle` means the archive may lack the requested model. Check the contents before reporting success.
 

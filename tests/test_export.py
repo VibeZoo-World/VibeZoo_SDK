@@ -52,6 +52,8 @@ class ExportTests(unittest.TestCase):
         for path in (root/'templates/vibezoo/SKILL.md', Path(__file__).resolve().parents[1]/'README.md'):
             with self.subTest(path=path):
                 page = path.read_text('utf8')
+                self.assertRegex(page, r'(?m)(?:^|`)pip install --upgrade vibezoo(?:`|$)')
+                self.assertNotIn('/sdk.zip', page)
                 section = page.split('## Upload a project\n')[1].split('\n## ')[0]
                 self.assertIn('/submit.en.md', section)
                 self.assertIn('listed', section)

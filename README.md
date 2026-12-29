@@ -6,10 +6,10 @@ Use [VibeZoo](https://vibezoo.world) to find a world, connect Python to a runnin
 
 ## Install
 
-Install the [PyPI package](https://pypi.org/project/vibezoo/) in a Python 3.10+ virtual environment. Version 0.7.0 adds the Gallery source command. The package includes the [VibeZoo Skill](https://github.com/VibeZoo-World/VibeZoo_SDK/blob/main/vibezoo/templates/vibezoo/SKILL.md).
+Install the [PyPI package](https://pypi.org/project/vibezoo/) in a Python 3.10+ virtual environment. The package includes the [VibeZoo Skill](https://github.com/VibeZoo-World/VibeZoo_SDK/blob/main/vibezoo/templates/vibezoo/SKILL.md).
 
 ~~~console
-python -m pip install --upgrade vibezoo
+pip install --upgrade vibezoo
 vibezoo --help
 vibezoo source a-emergent-stem-hello-robot
 vibezoo source a-emergent-stem-hello-robot --output robot.stl
@@ -27,10 +27,10 @@ The base install includes the CLI and Unreal client. The optional extras are `we
 
 ## Run a browser experiment
 
-The following commands install the SDK with the web extra, start a new project and run two evaluations. They do not require a running Unreal Engine session.
+After installing the SDK, add Playwright, start a new project and run two evaluations. These steps do not require a running Unreal Engine session.
 
 ~~~console
-python -m pip install --upgrade "vibezoo[web]"
+pip install "playwright>=1.40"
 python -m playwright install chromium
 vibezoo init campus
 vibezoo check campus
@@ -116,7 +116,7 @@ Use `--seed 1 --seed 2 --randomize` for seeded yaw and target-speed variations. 
 vibezoo init courtyard --variant courtyard
 vibezoo train campus courtyard --seed 1 --seed 2 --out training
 vibezoo eval campus courtyard --task visual_navigation --weights training/policy.json --randomize --seed 123 --out test
-python -m pip install --upgrade "vibezoo[physics]"
+pip install "mujoco>=3.2"
 vibezoo eval courtyard --engine mujoco --policy oracle --out physics
 ~~~
 
