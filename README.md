@@ -251,16 +251,17 @@ The train example updates a shared Q table from the point-goal sensor and reward
 
 ## Upload a project
 
-Follow the [submission guide](https://vibezoo.world/submit.en.md) for repository or ZIP uploads. Confirm that everyone may reuse the project and its dependencies. Sign in at [Upload](https://vibezoo.world/upload?lang=en#agent) and set `VIBEZOO_PHRASE` to the task phrase for this submission. Choose one of the following commands.
+Follow the [submission guide](https://vibezoo.world/submit.en.md) for repository or ZIP uploads. Confirm rights for your chosen sharing mode. Sign in at [Upload](https://vibezoo.world/upload?lang=en#agent) and set `VIBEZOO_PHRASE` to the task phrase for this submission. Choose one of the following commands.
 
 ~~~console
 vibezoo upload "https://huggingface.co/datasets/OWNER/REPO/resolve/main/urban.zip" --sharing source
 vibezoo upload scene.zip --name Campus --sharing source
+vibezoo upload scene.zip --name Campus --sharing binary
 ~~~
 
 For a public project, use the root URL of a GitHub repository or a ModelScope or Hugging Face model or dataset. VibeZoo retrieves the files directly. For ModelScope and Hugging Face, a repository URL selects the root `scene.zip` or a single ZIP. Supply a specific file link for other archives.
 
-For a local ZIP, review its contents first. The upload limit is 2 GB (2,000,000,000 bytes). Expanded projects must be under 30 GiB. After review, VibeZoo hosts the original ZIP publicly on ModelScope. Use `--source-url <https-link>` to credit an existing project. To resume an interrupted upload, retry with the same ZIP and phrase.
+For a local ZIP, review its contents first. The upload limit is 2 GB (2,000,000,000 bytes). Expanded projects must be under 30 GiB. Use `--sharing binary` to keep the original unavailable for download while allowing public listings and compiled output. For protected UnrealZoo assets, also pass `--sharing binary` to `vibezoo pack`. Only `--sharing source` publishes the verified original on ModelScope. Use `--source-url <https-link>` to credit an existing project. To resume an interrupted upload, retry with the same ZIP and phrase.
 
 In Python, use `vibezoo.upload("scene.zip", name="Campus", sharing="source")`. Once queued, use the receipt's `id` to open `https://vibezoo.world/projects?lang=en#<id>`. Review continues in the background. To check progress, call MCP `task_status` with the same phrase. When the status is `listed`, share the Gallery link.
 

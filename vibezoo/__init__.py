@@ -6,5 +6,5 @@ from .original import source
 
 package_ue5 = export
 
-__version__ = '0.8.0'
+__version__ = '0.9.0'
 __all__ = ['make', 'Environment', 'assess', 'source', 'upload', 'package_ue5', 'export']

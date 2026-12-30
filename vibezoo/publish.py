@@ -90,7 +90,7 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
     if sharing == 'source':
         spec['public_archive'] = True
     elif source_url:
-        raise ValueError('Legacy binary uploads cannot specify a public URL')
+        raise ValueError('Binary uploads cannot specify a public URL')
     if source_url:
         check_source_url(source_url)
         spec['source_url'] = source_url
@@ -102,7 +102,7 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
                              'For authorized public sources use a ModelScope or Hugging Face link.')
         try:
             with zipfile.ZipFile(src) as z:
-                spec['unpacked_size'] = check_archive(z)
+                spec['unpacked_size'] = check_archive(z, audit=set() if sharing=='binary' else None)
         except zipfile.BadZipFile as exc:
             raise ValueError('Cannot inspect the source ZIP') from exc
         src.seek(0)
@@ -110,7 +110,7 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
         for block in iter(lambda: src.read(1024**2), b''):
             digest.update(block)
         spec.update(size=src.tell(), sha256=digest.hexdigest())
-        if protected_digest(spec['sha256']):
+        if sharing=='source' and protected_digest(spec['sha256']):
             raise ValueError('Protected UnrealZoo package cannot be submitted as scene source')
         return _upload(src, spec, site, phrase)
 
@@ -153,8 +153,6 @@ def _upload(src, spec, site, phrase, endpoint='/api/intake'):
                     if body.get('code') == 'short_body' or ('code' not in body and isinstance(detail, str) and
                             detail.startswith(('上传分块不完整', 'The incomplete chunk was not saved.'))):
                         raise _Unconfirmed('Incomplete upload chunk')
-                if status == 400 and method == 'POST' and spec.get('sharing')=='binary':
-                    raise ValueError('New projects require --sharing source for public reuse. Binary is for legacy jobs only.')
                 reason = ' '+detail[:300] if isinstance(detail, str) else ''
                 raise RuntimeError(f'VibeZoo {method} {path} returned HTTP {status}.{reason}')
             try:

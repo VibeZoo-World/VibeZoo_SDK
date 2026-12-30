@@ -377,7 +377,7 @@ class SDKCase(unittest.TestCase):
                 with zipfile.ZipFile(archive, 'w') as z:
                     z.writestr(name.upper().replace('/', '\\'), b'fixture')
                 with self.assertRaisesRegex(ValueError,'Protected UnrealZoo'):
-                    publish(archive, name='Example', sharing='binary', sim_ready=False, phrase='dummy')
+                    publish(archive, name='Example', sharing='source', sim_ready=False, phrase='dummy')
                 session.assert_not_called()
                 archive.unlink()
 
@@ -392,6 +392,12 @@ class SDKCase(unittest.TestCase):
             copy_path.write_bytes(private)
             with self.assertRaisesRegex(ValueError,'Protected UnrealZoo'):
                 project.pack(self.world,archive)
+            project.pack(self.world, archive, sharing='binary')
+            audit=set()
+            with zipfile.ZipFile(archive) as packed:
+                source_guard.check_archive(packed, audit=audit)
+            self.assertIn('fingerprint',audit)
+            archive.unlink()
             copy_path.unlink()
             with zipfile.ZipFile(archive, 'w') as z:
                 z.writestr('sculpture.data',private)
@@ -420,7 +426,7 @@ class SDKCase(unittest.TestCase):
             z.write(nested, 'vendor.zip')
         with patch('vibezoo.publish.requests.Session') as session:
             with self.assertRaisesRegex(ValueError,'Protected UnrealZoo'):
-                publish(archive, name='Example', sharing='binary', phrase='dummy')
+                publish(archive, name='Example', sharing='source', phrase='dummy')
             archive.unlink()
             with zipfile.ZipFile(nested,'w') as z:
                 z.writestr('assets/surface.png', b'fixture')

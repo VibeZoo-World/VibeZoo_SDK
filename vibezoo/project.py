@@ -260,7 +260,9 @@ def check(path):
                 geometry_objects=len(names), scope='Static inputs. Evaluate the task in the selected engine separately.')
 
 
-def pack(path, output):
+def pack(path, output, *, sharing='source'):
+    if sharing not in ('binary','source'):
+        raise ValueError('Unknown sharing mode')
     root = Path(path).resolve()
     output = Path(output).resolve()
     if output.is_relative_to(root):
@@ -284,7 +286,7 @@ def pack(path, output):
     for name, f in files:
         size = f.stat().st_size
         expanded += size
-        check_member(name, size, lambda: f.open('rb'))
+        check_member(name, size, lambda: f.open('rb'), audit=set() if sharing=='binary' else None)
     if expanded >= 30*1024**3:
         raise ValueError('Unpacked project must be under 30 GiB')
     with zipfile.ZipFile(output, 'x', allowZip64=True) as z:
