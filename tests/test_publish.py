@@ -1,9 +1,10 @@
 """Exercise public imports and the direct ZIP limit without sending requests."""
 import tempfile
+import requests
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from vibezoo.__main__ import parser
 from vibezoo.hub_url import download_url, parse_url
@@ -34,6 +35,64 @@ class HubUrlTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def test_zip_retries_shrink_only_after_confirmed_stall(self):
+        def reply(data, status=200):
+            response = MagicMock(ok=status==200, is_redirect=False, status_code=status)
+            response.json.return_value = data
+            return response
+
+        with tempfile.TemporaryDirectory() as folder, patch('vibezoo.publish.requests.Session') as session, \
+                patch('vibezoo.publish.sleep'):
+            path = Path(folder) / 'campus.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('scene.gltf', b'x' * (8 * 1024**2))
+            request = session.return_value.__enter__.return_value.request
+            initial = reply(dict(state='receiving', id='a'*48, offset=0))
+            request.side_effect = [
+                initial, requests.ReadTimeout('interrupted'),
+                initial, reply(dict(error='上传分块不完整，本块未写入。'),400),
+                initial, reply(dict(error='The incomplete chunk was not saved. Check progress.'),400),
+                initial, reply(dict(state='queued', id='a'*48, offset=path.stat().st_size)),
+            ]
+            upload(path,name='Campus',sharing='source',phrase='test')
+            self.assertEqual([len(call.kwargs['data']) for call in request.call_args_list if call.args[0]=='PUT'],
+                             [8*1024**2,1024**2,256*1024,64*1024])
+            request.reset_mock()
+            request.side_effect = [initial,reply(dict(error='Invalid chunk offset'),400)]
+            with self.assertRaisesRegex(RuntimeError, 'Invalid chunk offset'):
+                upload(path,name='Campus',sharing='source',phrase='test')
+            self.assertEqual(request.call_count,2)
+
+    def test_improvement_keeps_base_and_description_on_all_transports(self):
+        with tempfile.TemporaryDirectory() as folder, patch('vibezoo.publish._upload') as submit:
+            path = Path(folder) / 'wheels.zip'
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('wheels.gltf', '{}')
+            for src in (str(path), 'https://github.com/example/car',
+                        'https://huggingface.co/datasets/example/car', 'https://modelscope.cn/models/example/car'):
+                with self.subTest(src=src):
+                    args = vars(parser().parse_args(['upload', src, '--name', 'Wheels', '--sharing', 'source',
+                                                     '--parent-asset-id', 'u-test', '--description', 'Rounded rims']))
+                    args.pop('cmd')
+                    upload(**args, phrase='test')
+                    body = submit.call_args.args[1]
+                    self.assertEqual(body['parent_asset_id'], 'u-test')
+                    self.assertEqual(body['description'], 'Rounded rims')
+                    self.assertEqual(body['sharing'], 'source')
+                    self.assertNotIn('revision', body)
+            self.assertEqual(submit.call_count, 4)
+
+    def test_invalid_improvements_do_not_become_new_projects(self):
+        with patch('vibezoo.publish._upload') as submit:
+            for parent in ('', ' ', '../root', 'a ' * 50, 'a' * 91, 12):
+                with self.assertRaisesRegex(ValueError, 'parent_asset_id'):
+                    upload('missing.zip', name='Car', sharing='source', phrase='test', parent_asset_id=parent)
+            with self.assertRaisesRegex(ValueError, 'sharing'):
+                upload('missing.zip', name='Car', sharing='binary', phrase='test', parent_asset_id='a-car')
+            with self.assertRaisesRegex(ValueError, 'description'):
+                upload('missing.zip', name='Car', sharing='source', phrase='test', description='a'*501)
+            submit.assert_not_called()
+
     def test_url_cli_uses_one_registration_request(self):
         for url, endpoint in (
             ('https://github.com/example/campus', '/api/github'),
@@ -56,8 +115,35 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(body['sharing'], 'source')
                 self.assertIs(body['sim_ready'], False)
                 self.assertNotIn('phrase', body)
+                self.assertNotIn('revision', body)
+                self.assertNotIn('parent_asset_id', body)
                 self.assertNotIn('data', request.call_args.kwargs)
                 self.assertIs(request.call_args.kwargs['allow_redirects'], False)
+
+    def test_github_pin_cli_and_python_are_canonical(self):
+        repo = 'https://github.com/example/campus'
+        with patch('vibezoo.publish._upload') as send:
+            for n in (40, 64):
+                revision = '  ' + 'A' * n + '\n'
+                args = vars(parser().parse_args(['upload', repo, '--sharing', 'source', '--revision', revision]))
+                args.pop('cmd')
+                upload(**args, phrase='test')
+                self.assertEqual(send.call_args.args[1]['revision'], 'a'*n)
+                self.assertEqual(send.call_args.args[-1], '/api/github')
+                upload(repo, sharing='source', phrase='test', revision=revision)
+                self.assertEqual(send.call_args.args[1]['revision'], 'a'*n)
+            self.assertEqual(send.call_count, 4)
+
+    def test_revision_errors_are_local_and_never_fall_back_to_head(self):
+        with patch('vibezoo.publish._upload') as send:
+            for revision in (None, True, 'main', ' ', 'z'*40, 'a'*39, 'a'*41, 'b'*63, 'c'*65):
+                with self.subTest(revision=revision), self.assertRaises(ValueError):
+                    upload('https://github.com/example/campus', sharing='source', phrase='test', revision=revision)
+            for url in ('missing.zip', 'https://huggingface.co/datasets/example/campus',
+                        'https://www.modelscope.cn/models/example/campus'):
+                with self.subTest(url=url), self.assertRaisesRegex(ValueError, 'GitHub'):
+                    upload(url, sharing='source', phrase='test', revision='a'*40)
+            send.assert_not_called()
 
     def test_local_zip_defaults_to_gallery_and_ignores_inactive_package_fields(self):
         with tempfile.TemporaryDirectory() as folder, patch('vibezoo.publish._upload') as send:

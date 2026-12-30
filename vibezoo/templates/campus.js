@@ -1,12 +1,14 @@
 // Browser-native, fixed-step example. Distances use centimetres and yaw uses degrees.
 (async () => {
-  const cfg = await (await fetch("vibezoo.json")).json()
+  const academy = window.VZAcademy
+  const cfg = window.VZEmbedded?.config || await (await fetch("vibezoo.json")).json()
   const T = THREE, canvas = document.querySelector("canvas")
   const renderer = new T.WebGLRenderer({canvas, antialias:true, preserveDrawingBuffer:true})
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(58, 16/9, 1, 15000)
   const sky = new T.Color(0xcce3f3)
   scene.background = sky
-  scene.add(new T.HemisphereLight(0xf6f8ff,0xffdac0,1.7))
+  const hemisphere = new T.HemisphereLight(0xf6f8ff,0xffdac0,1.7)
+  scene.add(hemisphere)
   const sun = new T.DirectionalLight(0xfffcdf,2)
   sun.position.set(1000,2400,1200)
   scene.add(sun)
@@ -22,7 +24,8 @@
     parent.add(m)
     return m
   }
-  for (const b of cfg.geometry) {
+  if (academy) await academy.populate({cfg,T,renderer,canvas,scene,camera,hemisphere,sun,objects})
+  else for (const b of cfg.geometry) {
     const [x,y,z] = b.size
     mesh(scene,new T.BoxGeometry(y,z,x),b.color,...b.center).name = b.id
   }
@@ -31,6 +34,11 @@
   function person(name, p, yaw, speed) {
     const n = people.length+1, group = new T.Group()
     scene.add(group)
+    if (academy) {
+      const walk = academy.person({group,n,T,mesh})
+      people.push({name,p:[...p],yaw,speed,group,walk})
+      return
+    }
     mesh(group,new T.SphereGeometry(15,12,10),0xc5906d,0,0,61,n)
     mesh(group,new T.CapsuleGeometry(20,23,5,12),n===1 ? 0xb83719 : 0xb14835,0,0,17,n)
     const legs = [-1,1].map(s=>mesh(group,new T.CapsuleGeometry(8,51,5,10),0x202e43,0,s*11,-46,n))
@@ -73,16 +81,18 @@
     for(const o of people) {
       o.group.position.set(o.p[1],o.p[2],-o.p[0])
       o.group.rotation.y=-rad(o.yaw)
-      o.legs.forEach((leg,i)=>leg.rotation.x=(i?1:-1)*.3*Math.sin(t*7))
+      if (o.walk) o.walk(t,o.speed)
+      else o.legs.forEach((leg,i)=>leg.rotation.x=(i?1:-1)*.3*Math.sin(t*7))
     }
     camera.position.set(actor.p[1],actor.p[2]+52,-actor.p[0])
-    camera.rotation.set(-.15,-rad(actor.yaw),0,"YXZ")
+    camera.rotation.set(academy?.pitch ?? -.15,-rad(actor.yaw),0,"YXZ")
     renderer.render(scene,camera)
     const follow=options.task==="person_following"
     return {t,player:actor.p,heading:actor.yaw,target:follow?people[0].p:options.goal,
             boxes:follow?segmentation():null,crowd:people.slice(follow?1:0).map(o=>o.p),collision}
   }
   function reset(seed, opts={}) {
+    if (academy) academy.prepareTask()
     options={task:"person_following",dt:.14,target_speed:85,crowd:cfg.crowd,
              radius_cm:35,goal:cfg.navigation.goal,yaw_offset:0,fov:90,...opts}
     ticks=0; collision=false
@@ -97,7 +107,7 @@
     if (options.task==="person_following") person("target",b,cfg.heading,options.target_speed)
     options.crowd.forEach((p,i)=>person("ped"+i,p.position,p.heading,p.speed))
     // Seed controls illumination only. State advance never depends on display FPS.
-    sun.intensity=1.75+((Math.imul(seed,1664525)+1013904223)>>>0)/4294967296
+    sun.intensity=(academy ? 2.02 : 1.75)+((Math.imul(seed,1664525)+1013904223)>>>0)/4294967296
     return observe()
   }
   function step(action) {
@@ -116,6 +126,10 @@
     return observe()
   }
   window.vibezoo={reset,step,observe}
+  if (academy) {
+    academy.tour()
+    return
+  }
   reset(42)
   window.onkeydown = e => {
     if (e.key==="r") reset(42)

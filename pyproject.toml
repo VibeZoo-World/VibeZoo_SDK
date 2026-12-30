@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vibezoo"
-version = "0.7.1"
+version = "0.8.0"
 requires-python = ">=3.10"
 description = "Download and contribute 3D assets in the VibeZoo Gallery and run reproducible agent experiments"
 readme = "README.md"
@@ -19,6 +19,7 @@ Documentation = "https://github.com/VibeZoo-World/VibeZoo_SDK#readme"
 [project.optional-dependencies]
 web = ["playwright>=1.40"]
 physics = ["mujoco>=3.2"]
+arena = ["mujoco>=3.2", "shapely>=2.1", "scipy>=1.14"]
 video = ["imageio-ffmpeg>=0.4"]
 
 [project.scripts]
@@ -29,4 +30,4 @@ packages = ["vibezoo"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-vibezoo = ["templates/campus.js", "templates/index.html", "templates/vibezoo/SKILL.md", "templates/vibezoo/agents/openai.yaml"]
+vibezoo = ["templates/campus.js", "templates/index.html", "templates/academy.js", "templates/academy.html", "templates/navigation.html", "templates/navigation-licenses.txt", "templates/vibezoo/SKILL.md", "templates/vibezoo/agents/openai.yaml"]

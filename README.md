@@ -17,13 +17,99 @@ vibezoo source a-emergent-stem-hello-robot --output robot.stl
 
 The first source call returns the attribution page and available download link. The second saves a new file. In Python, use `vibezoo.source("a-emergent-stem-hello-robot", output="robot.stl")` after importing vibezoo. No task or platform is involved.
 
+For a GLB or glTF with a verified `dependencies` list, run `vibezoo source a-astra-gogh-cassatt-head --with-dependencies --output portrait.zip`. The Python equivalent is `vibezoo.source("a-astra-gogh-cassatt-head", with_dependencies=True, output="portrait.zip")`. Extract the full ZIP and open `saved_entry`. Each model, external buffer and texture keeps its original repository path and is checked against its own SHA-256. When the response includes `model_entry_url`, the default download is the complete project ZIP. Use `--with-dependencies` to retrieve just that glTF and its referenced files. A source with `original_status="split_file"` lacks shared data. Look up `standalone_asset_id` when present.
+
 Check `download_kind`, `original_status` and `archive_entries` with `get_source_url`. For `verified_parts` the site joins the author's files. The CLI verifies every part and the final SHA-256 when you save to `--output campus.blend`. For `repository_file`, keep the original extension and see `project_bundle_url` for dependencies. For `project_bundle` use `.zip`. Check `verified_entry` for the matching path, size and hash. `unverified_bundle` means the archive may lack the requested model. Check the contents before reporting success.
+
+A scene with `download_kind="repository_file"` and a verified HTML release can be saved with `--output scene.html`. The SDK checks the GitHub project, release filename, byte count and SHA-256 before accepting the file. It never opens the page or executes project code. For a commit-pinned GitHub ZIP, the SDK checks the archive revision and each declared `verified_entry`. A verified entry identifies that file only. Check the project documentation for external dependencies.
 
 `verified_recipe` restores one original from the author’s deduplicated chunks. Run `vibezoo source a-whu-luojia-s28 --output S28.blend`. Use the extension from `original_file.name` and retrieve dependencies separately.
 
 A `project_source` has code only. `different_release` links to a different edition via `full_project_url`. `generator_only` and `scripts_only` mean no matching model is available. Use `source_archive_url` only for explicit code requests with `--source-archive --output code.zip` or `source_archive=True` in Python. Never run the scripts automatically. If no file is available, report `download_unavailable_reason` or `source_page_status`. Keep attribution and terms. Return only the requested original or explain what is missing.
 
 The base install includes the CLI and Unreal client. The optional extras are `web` for Chromium, `physics` for MuJoCo and `video` for FFmpeg.
+
+## Navigate a Gallery floor
+
+Open the [Paris street](https://vibezoo.world/gallery?scope=scenes&interactive=1&lang=en#a-le-pli). In **View in 3D** select **Walk** and **Agent navigation**. Compare full-map A* with a greedy policy that sees the goal offset and legal exits. The viewer recomputes the trajectory from a sequence of discrete moves. The results apply only to that static floor and model revision.
+
+For Python 3.10+ the module in this checkout also runs on its own without third-party dependencies. Save [vibezoo_walk.py](https://vibezoo.world/vibezoo_walk.py) in a new directory, then run these commands. Only the first command reads from the Gallery. Use the SHA-256 shown in the viewer with `--sha256` to pin a floor.
+
+```shell
+python vibezoo_walk.py a-le-pli --start avenue --goal cafe --save-floor floor.json --output route.json
+python vibezoo_walk.py a-le-pli --floor floor.json --policy greedy --start avenue --goal cafe --output greedy.json
+python vibezoo_walk.py a-le-pli --floor floor.json --replay route.json
+```
+
+Use **Load trace** in the same scene to compare the generated files. The floor JSON is the map and must stay separate from the action files. Only local files are read for replay. To try an observation-based policy from this checkout, run the following in that directory.
+
+```python
+from vibezoo import walk
+
+grid = walk.from_file("a-le-pli", "floor.json")
+task = grid.task("avenue", "cafe")
+obs, info = task.reset()
+for _ in range(200):
+    action = walk.greedy(obs)
+    obs, reward, done, truncated, info = task.step(action)
+    if done or truncated:
+        break
+task.save("trial.json")
+print(info)
+```
+
+Actions 0–7 move clockwise from grid up (−Z). Grid right is +X. `obs` provides the 11 × 11 passability patch, legal action mask, cell width in metres, position and goal offset. A blocked action counts as one step with zero distance. Reach the goal cell for reward 1. The limit is 4096 steps. This example stops after 200 steps to make repeated moves visible. Use `task.run(walk.greedy, stop_on_repeat=True)` to stop a memoryless policy on its first repeated cell, or `task.reference()` for the full-map A* action sequence. Use `task.link('greedy')` to share only the scene revision, endpoints and built-in policy. Local actions remain private. See the [walk guide](https://vibezoo.world/guide?lang=en#walk) for the browser workflow.
+
+From this checkout, run `python examples/walk_benchmark.py --scene a-le-pli --out trial` to compare both policies across every ordered pair of stops. Use `python examples/walk_benchmark.py --offline trial/maps --out rerun` to reproduce the result without network access. Each new output directory includes maps, per-run traces, CSV and JSON summaries. Each trace is replayed before it enters the summary.
+
+## Generate an offline navigation lab
+
+From this checkout or an SDK build with the navigation template, create a new directory and a portable ZIP.
+
+```shell
+vibezoo navlab court --seed 42 --seed 1 --zip
+```
+
+Open `court/index.html`. Everything runs locally, including the WebGL model, map view, player and comparison of A* and Greedy. Each Academy seed generates a GLB, a 10 cm static grid and six named stops. The runner evaluates both directions of every pair, 60 episodes per layout. View two policies side by side on the map or load one of the saved action traces. For a different policy, use the standalone files in the directory as shown in `README.txt`.
+
+The floor uses the generator’s conservative box geometry with a 27 cm body radius plus a half-cell buffer. It omits moving actors and full 3D dynamics. The GLB uses metres, Y up. The paired box description uses centimetres, Z up. Use `python walk_benchmark.py --offline benchmark/maps --out rerun` inside the folder to reproduce all metrics with the standard library alone. These local scenes have no shared URLs. Choose licensing terms before distributing generated assets.
+
+## Run or replay small-world MuJoCo tasks
+
+In a checkout with the arena extra installed, use a VibeZoo Arena JSON file or an extracted experiment kit. Listing task names does not require the physics packages.
+
+```sh
+python -m pip install ".[arena]"
+vibezoo arena ./kit --list
+vibezoo arena ./kit --task crate_to_the_dock --policy both
+vibezoo arena ./kit --task crate_to_the_dock --seed 7 --save ./trial-7
+vibezoo arena ./kit --replay ./trial-7/0001-crate_to_the_dock.planner.json
+```
+
+Use **Copy task link** in a [Gallery replay](https://vibezoo.world/gallery?scope=scenes&interactive=1&lang=en#a-kimi-microduck-a-frozen-lake-ice-fishing-village-where/arena/1/33e67d04ffa69be09b3da94e0f57b09173c897978547f77e1f17f819618b99f2/crate_to_the_dock/planner) to pin the recording, task and controller. The command below fetches the public JSON metadata and recording from VibeZoo, checks the recording size and pinned revision, then re-simulates the reference actions. It needs MuJoCo 3.10.0 for this recording. The two commands after it run offline.
+
+```sh
+vibezoo arena "https://vibezoo.world/gallery?scope=scenes&interactive=1&lang=en#a-kimi-microduck-a-frozen-lake-ice-fishing-village-where/arena/1/33e67d04ffa69be09b3da94e0f57b09173c897978547f77e1f17f819618b99f2/crate_to_the_dock/planner" --verify --save ./dock
+vibezoo arena ./dock --replay ./dock/reference.json
+vibezoo arena ./dock --task crate_to_the_dock --policy both --seed 42
+```
+
+A link with `--list` checks the recording and prints the selected task without importing MuJoCo. Omit `--verify` to run the selected controller again, optionally with `--policy both` or a different `--seed`. A new output directory created with `--save` from a link includes `scene.arena.json` with the original credits and license. The `arena` command only contacts the Gallery when given a task URL. Paths use local files.
+
+`--save` creates a fresh directory. Replay repeats the recorded commands in MuJoCo and checks the scene fingerprint, frames, contacts and result. Match the simulator and platform to reproduce the recorded six-decimal poses. A verified failure means the replay reproduced a failed task.
+
+```python
+from vibezoo.arena import Arena
+from vibezoo.arena_schema import load
+
+env = Arena(load("kit/worlds/chocolate.arena.json"))
+obs = env.reset("roll_the_truffle")
+while obs["result"] is None:
+    obs = env.step([0.28, 0.0])
+print(obs["result"], env.events)
+```
+
+Commands are world-frame XY velocities in metres per second at 25 Hz. Z is up. The planar proxy uses force control and MuJoCo contacts with free-moving props. Visual heading follows the command. Goals and hazards use horizontal centre distances. Push tasks also require physical contact. Gates require a switch and tours require ordered visits. Both built-in controllers use privileged world coordinates. Their scores describe this proxy and do not measure visual perception or biped locomotion.
 
 ## Run a browser experiment
 
@@ -40,6 +126,47 @@ vibezoo pack campus scene.zip
 ~~~
 
 The template includes a fixed Three.js revision, its license, editable geometry, a portable glTF, a fixed-step bridge, two moving distractors and a pedestrian target. The first creation downloads the pinned files and caches them under `~/.cache/vibezoo/three`. Set `VIBEZOO_CACHE` to change the cache root. Later creations can work offline. Each read checks SHA-256 and a mismatch triggers a fresh download. Run trusted projects only. The Web adapter uses a separate browser context and local resource interception.
+
+## Generate Ginkgo Court
+
+The `academy` template builds a fictional red-brick quadrangle with a clock tower, vaulted arcades, ginkgo trees and two crossing pedestrians. Its architecture, materials, collision layout and starting cameras are generated together. The generator uses NumPy and Pillow. Initial setup needs the pinned Three.js files described above.
+
+~~~console
+vibezoo init ginkgo --variant academy --seed 42 --preview ginkgo.html
+vibezoo check ginkgo
+vibezoo eval ginkgo --engine web --task person_following --policy appearance --seed 42 --out follow
+vibezoo eval ginkgo --engine web --task visual_navigation --seed 42 --out nav
+vibezoo eval ginkgo --engine mujoco --task push_object --seed 42 --out push
+vibezoo pack ginkgo ginkgo.zip
+~~~
+
+Open `ginkgo.html` directly in a WebGL browser. The optional preview contains the entire tour and stays outside the project ZIP. Drag to look, use WASD or the touch pad to walk, choose a view with 1–4, scroll to zoom and press R to reset. The separate `ginkgo/index.html` entry needs a local HTTP server or the SDK Web adapter. On the first task reset the adapter takes over the camera and switches to fixed 512 × 288 observations.
+
+- `init --seed` takes a 32-bit unsigned layout seed. Try 42 for late autumn and 1 for summer. The same seed regenerates the same layout with the same generator version. `eval --seed` controls episodes within that layout. Web varies illumination and `--randomize` adds heading and target-speed variation.
+- The standalone `level.glb` uses metres and Y up. The SDK uses centimetres with X forward, Y right and Z up. A GLB point `(x,y,z)` becomes `(-100*z,100*x,100*y)`. MuJoCo uses the matching conservative box layout and simplified moving bodies, so evaluate it separately from Web.
+- For person following, `--policy appearance` samples a colour template at several scales, uses the initial target box and subsequent RGB observations, and can withhold a lock during occlusion. Keep the original `vision` runs as a separate baseline. Neither policy needs the scoring labels.
+- Project checks validate the supplied hashes. After editing an input, review it and update its SHA-256 in `vibezoo.json` before packing. The generated project leaves license selection to the author. Confirm rights before sharing.
+
+## Generate Tide Market
+
+This checkout includes a second original layout for the same project, tour and navigation tools. On a machine with the Web and physics extras, start with new output paths.
+
+~~~shell
+vibezoo init tide --variant market --seed 42 --preview tide.html
+vibezoo check tide
+vibezoo pack tide tide.zip
+vibezoo navlab aisles --variant market --seed 42 --seed 7 --zip
+vibezoo eval tide --engine web --task person_following --scenario crossing --policy pace --seed 42 --out web-pace
+vibezoo eval tide --engine mujoco --task person_following --scenario crossing --policy appearance --seed 42 --out physics-fixed
+~~~
+
+Open `tide.html` to walk through the hall without a server. The first generation uses the same pinned Three.js files as Ginkgo Court. The project folder contains a self-contained GLB with a separate mesh node per stall. The layout seed controls the eight traders, counter positions, trolleys and finishes. Keep the generator version and dependencies fixed for byte-level comparisons. An episode seed varies the simulation within the same layout.
+
+- `tide/vibezoo.json` lists the customer and delivery positions for each trader in GLB metres as (x, z). Yaw turns right from −Z. Three prices per counter run from left to right as seen by the customer, in hundredths of a fictional market credit. The physics boxes use SDK centimetres.
+- `aisles/index.html` compares A* and Greedy at 12 stops. Each layout has 132 ordered pairs and 264 static episodes. Its grid and model hashes must match. After editing geometry, regenerate the grid and its reference paths.
+- The ordinary episode has two crossing pedestrians. `--scenario quiet` removes them. `--scenario crossing` makes the second pedestrian cross earlier, a possible collision even with correct target identity. A failed trial still writes its frames, actions and score. Call `env.reset(seed=42, scenario="crossing")` in Python or pass explicit reset options to define another trial.
+- Use `appearance` and `pace` with the **same engine, layout, scenario and episode seed**. Both track RGB from one initial target box. The first moves at a fixed speed. The second adjusts speed to maintain the initial apparent height, slowing after prolonged loss. Occlusion, pose or camera changes can corrupt that estimate. Neither controller detects all crossing hazards.
+- From this checkout, `python examples/market_trials.py tide --engine mujoco --repeats 3 --out trials.jsonl` runs both policies on 12 paired episodes with varied initial heading, target speed and pedestrian speed. Each pairing checks identical options, initial cue and RGB bytes before scoring. The JSONL includes reset hashes, errors and collisions. Repeat separately with `--engine web`. MuJoCo uses simplified bodies and contact boxes. Web uses the detailed GLB and fixed-step motion.
 
 ## Python
 
@@ -135,9 +262,21 @@ For a public project, use the root URL of a GitHub repository or a ModelScope or
 
 For a local ZIP, review its contents first. The upload limit is 2 GB (2,000,000,000 bytes). Expanded projects must be under 30 GiB. After review, VibeZoo hosts the original ZIP publicly on ModelScope. Use `--source-url <https-link>` to credit an existing project. To resume an interrupted upload, retry with the same ZIP and phrase.
 
-In Python, use `vibezoo.upload("scene.zip", name="Campus", sharing="source")`. Check the submission with MCP `task_status` using the same phrase. When the status is `listed`, share the Gallery link. This completes the upload.
+In Python, use `vibezoo.upload("scene.zip", name="Campus", sharing="source")`. Once queued, use the receipt's `id` to open `https://vibezoo.world/projects?lang=en#<id>`. Review continues in the background. To check progress, call MCP `task_status` with the same phrase. When the status is `listed`, share the Gallery link.
 
 Keep the editable scene in its own directory. Leave Core, installed worlds, actor packages and UnrealZoo character assets in the separate runtime. Scene configuration can refer to an installed actor by ID or path. The SDK checks source paths, selected content digests and container signatures before packing and again before uploading an existing ZIP. Cooked Pak and IoStore containers are excluded from source submissions. Unpack RAR, 7z and tar backups for review. An embedded ZIP, including ZIP-based formats such as USDZ, can be one level deep and up to 128 MiB stored or 512 MiB expanded. The SDK checks explicit source URLs locally and does not inspect the contents behind a link. Review the inventory and origin even after these checks pass.
+
+### Submit an improved version
+
+Check the current version on the asset page or with MCP `get_asset`. Confirm that it has `can_improve=true`. Replace `CURRENT_ID` with the returned `current_asset_id`. Submit the complete project using a new task phrase. For example, after reviewing the license and file contents, run
+
+~~~console
+vibezoo upload vehicle.zip --name Vehicle --sharing source --parent-asset-id CURRENT_ID --description "Separate tire rubber and body paint, round the wheel rims"
+~~~
+
+The Python call is `vibezoo.upload("vehicle.zip", name="Vehicle", sharing="source", parent_asset_id=current_id, description="Round the wheel rims")`. The same option works with supported public links. For GitHub, `--revision` pins a commit separately.
+
+The Gallery keeps one entry and a downloadable history. The original contributor's verified version becomes current immediately. Other contributors see `pending_approval` until an administrator decides. A verified ZIP is publicly hosted even while approval is pending. If the current version changed, review the latest files and reapply your changes before submitting again. Do not remove the parent ID to retry.
 
 ## Package a Gallery scene for UE5
 

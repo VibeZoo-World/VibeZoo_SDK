@@ -5,6 +5,7 @@ import json
 import lzma
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import struct
 import sys
 import tarfile
@@ -21,11 +22,13 @@ _ACTOR_DIRS = frozenset({
 })
 _CONTAINERS = {'.pak', '.utoc', '.ucas'}
 _RUNTIME_FILES = {'unrealzoo.uproject', 'unrealzoo.exe', 'unrealzoo_ue5_9_win64.zip', 'protected-assets.json'}
-_OPAQUE_ARCHIVES = ('.7z', '.rar', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tar.zst')
+_OPAQUE_ARCHIVES = ('.7z', '.rar', '.tar', '.tar.bz2', '.tbz2', '.tar.zst')
+_TAR_GZ = ('.tar.gz', '.tgz')
 _TAR_XZ = ('.tar.xz', '.txz')
 _XZ_MAGIC = b'\xfd7zXZ\x00'
 _PACKED_LIMIT = 128 * 1024**2
 _EXPANDED_LIMIT = 512 * 1024**2
+_MAX_LINK_BYTES = 4096  # Same bound as Compute's ZIP link resolver.
 
 # Length is only a cheap filter. Check the actual bytes even if renamed. Sync
 # these fingerprints when the authoring Blueprints, Tracking rigs or runtime change.
@@ -138,26 +141,34 @@ def _opaque(head):
     return head[257:263] in (b'ustar\0', b'ustar ')
 
 
-def _inspect_xz(name, stream):
-    """Verify one bounded XZ stream as data, never extracting paths to disk."""
-    decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=_PACKED_LIMIT)
+def _inspect_compressed(name, stream, gzip_budget=None):
+    """Inspect one XZ stream or declared TAR.GZ, without extracting any paths."""
+    gzip_tar = gzip_budget is not None
+    codec = 'GZIP' if gzip_tar else 'XZ'
+    decoder = (zlib.decompressobj(31) if gzip_tar else
+               lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=_PACKED_LIMIT))
     with tempfile.SpooledTemporaryFile(max_size=8 * 1024**2) as decoded:
         while not decoder.eof:
-            block = stream.read(1024**2) if decoder.needs_input else b''
-            if not block and decoder.needs_input:
-                raise ValueError(f'Incomplete XZ stream: {name}')
+            if gzip_tar:
+                block = decoder.unconsumed_tail or stream.read(1024**2)
+            else:
+                block = stream.read(1024**2) if decoder.needs_input else b''
+            if not block and (gzip_tar or decoder.needs_input):
+                raise ValueError(f'Incomplete {codec} stream: {name}')
             data = decoder.decompress(block, max_length=1024**2)
-            if decoded.tell() + len(data) > _EXPANDED_LIMIT:
-                raise ValueError(f'Unpack embedded XZ larger than 512 MiB expanded: {name}')
+            if gzip_tar:
+                gzip_budget[0] -= len(data)
+            if decoded.tell() + len(data) > _EXPANDED_LIMIT or (gzip_tar and gzip_budget[0] < 0):
+                raise ValueError(f'Unpack embedded {codec} larger than 512 MiB expanded: {name}')
             decoded.write(data)
         if decoder.unused_data or stream.read(1):
-            raise ValueError(f'Unexpected data after XZ stream: {name}')
+            raise ValueError(f'Unexpected data after {codec} stream: {name}')
         length = decoded.tell()
         decoded.seek(0)
         try:
             archive = tarfile.open(fileobj=decoded, mode='r:')
         except tarfile.ReadError:
-            if name.casefold().endswith(_TAR_XZ):
+            if gzip_tar or name.casefold().endswith(_TAR_XZ):
                 raise
             # A standalone compressed data file (e.g. roads.pkl.xz). Inspect
             # its raw contents too, even when the outer name has been changed.
@@ -171,7 +182,10 @@ def _inspect_xz(name, stream):
                 if (path.startswith('/') or ':' in path or '..' in path.split('/')
                         or protected_path(path) or item.issparse()):
                     raise ValueError(f'Invalid or protected TAR path: {item.name}')
-                if item.isdir() and not item.size:
+                # Embedded TARs stay packed. A link header has no file bytes
+                # of its own. Never ask tarfile to follow its target. Every
+                # real member is inspected independently, in archive order.
+                if not item.size and (item.isdir() or item.issym() or item.islnk()):
                     continue
                 if (item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
                         or item.size < 0 or item.offset_data + item.size > length):
@@ -185,19 +199,46 @@ def _inspect_xz(name, stream):
                 raise ValueError(f'Invalid TAR trailer: {name}')
 
 
-def check_member(name, size, opener, *, nested=False, cheap_seek=True):
+def _link_text(data):
+    # A relative, external or dangling path is just text here. Never resolve it.
+    try:
+        target = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return False
+    return not re.search(r'[\x00-\x1f\x7f-\x9f]', target)
+
+
+def check_member(name, size, opener, *, nested=False, cheap_seek=True, gzip_budget=None, symlink=False):
     if protected_path(name):
         raise ValueError(f'Protected UnrealZoo content or compiled package in scene source: {name}')
-    if name.casefold().endswith(_OPAQUE_ARCHIVES):
+    content_name = name.casefold()
+    link_data = None
+    if symlink and 0 < size <= _MAX_LINK_BYTES:
+        # A ZIP symlink named e.g. backup.zip stores the target path. Only
+        # suppress suffix hints for path text. Inspect the same bytes below.
+        with opener() as stream:
+            link_data = stream.read(_MAX_LINK_BYTES + 1)
+        if len(link_data) != size:
+            raise ValueError(f'Incorrect ZIP link size: {name}')
+        if _link_text(link_data):
+            content_name = ''
+    if content_name.endswith(_OPAQUE_ARCHIVES):
         raise ValueError(f'Unpack embedded archive before submitting scene source: {name}')
-    with opener() as stream:
+    with (opener() if link_data is None else io.BytesIO(link_data)) as stream:
         head = stream.read(512)
-        if _opaque(head):
+        gzip_tar = content_name.endswith(_TAR_GZ)
+        if gzip_tar:
+            # A repository ZIP can include a reproduction ZIP containing a
+            # snapshot. TAR members never inherit the ZIP's unpacking budget.
+            if (not head.startswith(b'\x1f\x8b\x08') or size > _PACKED_LIMIT
+                    or (nested and gzip_budget is None)):
+                raise ValueError(f'Unpack embedded archive before submitting scene source: {name}')
+        elif _opaque(head):
             raise ValueError(f'Unpack embedded archive before submitting scene source: {name}')
         candidate = size in _KNOWN or size in _PRIVATE_SIZES
-        if candidate or (nested and not cheap_seek and size > 1024**2):
-            # Nested archives will not be unpacked at intake. Finish their
-            # tail checks here with a bounded streaming read.
+        if candidate or ((nested or symlink) and not cheap_seek and size > 1024**2):
+            # Nested members and discarded links won't be unpacked at intake.
+            # Finish their tail checks here with a bounded streaming read.
             digest = hashlib.sha256(head) if candidate else None
             tail = head[-205:]
             for block in iter(lambda: stream.read(1024**2), b''):
@@ -212,16 +253,23 @@ def check_member(name, size, opener, *, nested=False, cheap_seek=True):
         elif cheap_seek or size <= 1024**2:
             stream.seek(size - 205)
             _reject_pak(stream.read(205), size)
-        if head.startswith(_XZ_MAGIC) or name.casefold().endswith(_TAR_XZ):
+        if gzip_tar:
+            stream.seek(0)
+            try:
+                _inspect_compressed(name, stream, gzip_budget or [_EXPANDED_LIMIT])
+            except (zlib.error, tarfile.TarError, EOFError) as exc:
+                raise ValueError(f'Cannot inspect embedded TAR.GZ: {name}') from exc
+            return
+        if head.startswith(_XZ_MAGIC) or content_name.endswith(_TAR_XZ):
             if nested or size > _PACKED_LIMIT:
                 raise ValueError(f'Unpack embedded XZ before submitting scene source: {name}')
             stream.seek(0)
             try:
-                _inspect_xz(name, stream)
+                _inspect_compressed(name, stream)
             except (lzma.LZMAError, tarfile.TarError, EOFError) as exc:
                 raise ValueError(f'Cannot inspect embedded XZ: {name}') from exc
             return
-        if not (name.casefold().endswith('.zip') or head.startswith(b'PK\x03\x04')):
+        if not (content_name.endswith('.zip') or head.startswith(b'PK\x03\x04')):
             return
         if nested or size > _PACKED_LIMIT:
             raise ValueError(f'Unpack embedded ZIP before submitting scene source: {name}')
@@ -230,12 +278,14 @@ def check_member(name, size, opener, *, nested=False, cheap_seek=True):
             # Repeated seeking in a compressed parent would repeatedly inflate it.
             source = stream if cheap_seek else io.BytesIO(stream.read(size))
             with zipfile.ZipFile(source) as archive:
-                check_archive(archive, nested=True)
+                check_archive(archive, nested=True, gzip_budget=gzip_budget)
         except zipfile.BadZipFile as exc:
             raise ValueError(f'Cannot inspect embedded ZIP: {name}') from exc
 
 
-def check_archive(archive, *, nested=False):
+def check_archive(archive, *, nested=False, gzip_budget=None):
+    if gzip_budget is None:
+        gzip_budget = [_EXPANDED_LIMIT]
     files = archive.infolist()
     expanded = sum(item.file_size for item in files)
     if expanded >= 30 * 1024**3:
@@ -248,5 +298,6 @@ def check_archive(archive, *, nested=False):
         if not item.is_dir() or item.file_size:
             cheap = item.compress_type == zipfile.ZIP_STORED and sys.version_info >= (3, 13)
             check_member(item.filename, item.file_size, lambda: archive.open(item),
-                         nested=nested, cheap_seek=cheap)
+                         nested=nested, cheap_seek=cheap, gzip_budget=gzip_budget,
+                         symlink=stat.S_ISLNK(item.external_attr >> 16))
     return expanded

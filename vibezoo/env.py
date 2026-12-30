@@ -167,11 +167,21 @@ class Environment:
         self._done = True
         self._closed = False
 
-    def reset(self, seed=0, options=None):
+    def reset(self, seed=0, options=None, *, scenario=None):
+        """Start the default episode or select a named set of reset options from this world."""
         if self._closed:
             raise RuntimeError('Closed environment')
         self._done = True
         rng = random.Random(seed)
+        if scenario is not None:
+            if options is not None:
+                raise ValueError('Use either a named scenario or explicit reset options')
+            choices = self.cfg.get('scenarios')
+            if not isinstance(scenario, str) or not scenario or not isinstance(choices, dict) or scenario not in choices:
+                raise ValueError(f'Unknown world scenario {scenario!r}')
+            options = choices[scenario]
+            if not isinstance(options, dict) or set(options) - {'yaw_offset', 'target_speed', 'crowd'}:
+                raise ValueError('Expected scenario reset options for yaw_offset, target_speed or crowd')
         options = dict(options or {})
         yaw = number(options.get('yaw_offset', rng.uniform(-3, 3) if self.randomize else 0), -180, 180)
         speed = self.cfg.get('tracking', {}).get('target_speed', 85)

@@ -87,6 +87,12 @@ def baseline(env, policy):
         return policy
     if policy == 'vision':
         return Vision(env.spec)
+    if policy == 'pace':
+        from .pace import PaceTracker
+        return PaceTracker(env.spec)
+    if policy == 'appearance':
+        from .tracker import AppearanceTracker
+        return AppearanceTracker(env.spec)
     if policy == 'autopilot':
         return lambda obs: {'navigate':True}
     if policy not in ('oracle', 'stationary', 'wrong_person'):
@@ -109,7 +115,7 @@ def baseline(env, policy):
     return decide
 
 
-def episode(env, folder, seed, policy, *, options=None):
+def episode(env, folder, seed, policy, *, options=None, scenario=None):
     from . import __version__
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=False)
@@ -119,7 +125,11 @@ def episode(env, folder, seed, policy, *, options=None):
                 world=str(env.root), binding=env.binding, randomize=env.randomize,
                 started=datetime.datetime.now(datetime.timezone.utc).isoformat())
     start = time.perf_counter()
-    obs, _ = env.reset(seed=seed, options=options)
+    if scenario is None:
+        obs, _ = env.reset(seed=seed, options=options)
+    else:
+        obs, _ = env.reset(seed=seed, options=options, scenario=scenario)
+        meta['scenario'] = scenario
     meta['options'] = env.options
     save(folder/'experiment.json', meta)
     decide = baseline(env, policy)
@@ -149,13 +159,15 @@ def episode(env, folder, seed, policy, *, options=None):
                   mean_inference_ms=fmean(latencies)*1000, max_inference_ms=max(latencies)*1000,
                   engine=env.spec['engine'], clock=env.spec['clock'], policy=meta['policy'],
                   time_unit='ticks' if env.spec['clock'] == 'ticks' else 'seconds')
+    if scenario is not None:
+        record['scenario'] = scenario
     if 'target_actor' in env.spec:
         record['target_actor'] = env.spec['target_actor']
     save(folder/'result.json', record)
     return record
 
 
-def evaluate(worlds, out, *, seeds=(42,), policy='vision', **kwargs):
+def evaluate(worlds, out, *, seeds=(42,), policy='vision', scenario=None, **kwargs):
     """Never average outcomes from incompatible clocks, embodiments or backends."""
     folder = Path(out).resolve()
     folder.mkdir(exist_ok=False, parents=True)
@@ -171,11 +183,13 @@ def evaluate(worlds, out, *, seeds=(42,), policy='vision', **kwargs):
             dest = folder/f'world-{idx:02d}-trial-{trial:03d}'
             try:
                 with make(world, **kwargs) as env:
-                    item = episode(env, dest, seed, policy)
+                    item = episode(env, dest, seed, policy, scenario=scenario)
                     tag = tuple(env.binding.get('platform') if k == 'platform' else env.spec[k] for k in group_fields)
                     groups.setdefault(tag, []).append(item)
             except Exception as error:
                 item = dict(world=str(world), seed=seed, status='error', error=f'{type(error).__name__}: {error}')
+                if scenario is not None:
+                    item['scenario'] = scenario
                 if isinstance(kwargs.get('target_actor'), str):
                     item['target_actor'] = kwargs['target_actor']
                 dest.mkdir(exist_ok=True)
@@ -186,7 +200,10 @@ def evaluate(worlds, out, *, seeds=(42,), policy='vision', **kwargs):
     summary = []
     for key, runs in groups.items():
         valid = [r for r in runs if r['status'] != 'environment_error']
-        summary.append(dict(spec=dict(zip(group_fields, key)),
+        spec = dict(zip(group_fields, key))
+        if scenario is not None:
+            spec['scenario'] = scenario
+        summary.append(dict(spec=spec,
                             episodes=len(runs), valid=len(valid),
                             success_rate=sum(r['status']=='passed' for r in valid)/len(valid) if valid else None,
                             steps_per_s=sum(r['steps'] for r in runs)/sum(r['elapsed_s'] for r in runs),

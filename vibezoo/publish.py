@@ -1,16 +1,18 @@
 """Submit public projects to VibeZoo or request UE5 packages for Gallery scenes."""
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
+from time import sleep
 from urllib.parse import urlsplit
 import zipfile
 
 import requests
 
 from .source_guard import check_archive, check_source_url, protected_digest
-from .hub_url import parse_url
+from .hub_url import github_revision, parse_url
 from .platforms import platform_of
 
 
@@ -41,9 +43,13 @@ def export(asset_id, *, platform, task='Tracking', request='', author='',
     return _upload(None, spec, site, _task_phrase(site,phrase), '/api/worlds')
 
 
-def upload(archive, *, name='', sharing, source_url=None, kind='model', author='',
-           site='https://vibezoo.world', phrase=None, **legacy):
-    """Add a public project URL or a local ZIP to the Gallery."""
+def upload(archive, *, name='', sharing, source_url=None, kind='model', author='', revision='',
+           site='https://vibezoo.world', phrase=None, parent_asset_id=None, description='', **legacy):
+    """Submit a project or a complete improved version of an existing Gallery asset.
+
+    Use the current public Gallery ID for parent_asset_id. A GitHub revision
+    pins the upstream commit and is independent of the Gallery version.
+    """
     # Older clients sent inactive options even for a listing-only submission.
     if legacy:
         unknown = legacy.keys() - {'sim_ready', 'task', 'request', 'platform'}
@@ -54,12 +60,26 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
     phrase = _task_phrase(site, phrase)
     if sharing not in ('binary','source'):
         raise ValueError('Use sharing="source" for a public project')
-    spec = dict(name=name, kind=kind, description='', sharing=sharing, sim_ready=False, author=author)
+    if not isinstance(description, str) or len(description) > 500:
+        raise ValueError('Use a description of up to 500 characters')
+    spec = dict(name=name, kind=kind, description=description, sharing=sharing, sim_ready=False, author=author)
+    if parent_asset_id is not None:
+        if not isinstance(parent_asset_id, str) or not re.fullmatch(r'[a-z0-9_-]{1,90}', parent_asset_id):
+            raise ValueError('Use the current Gallery asset ID for parent_asset_id')
+        if sharing != 'source':
+            raise ValueError('Improved versions require sharing="source"')
+        spec['parent_asset_id'] = parent_asset_id
+    github = isinstance(archive, str) and re.fullmatch(
+        r'https://github\.com/[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100}/?', archive)
+    if revision != '':
+        if not github:
+            raise ValueError('A separate revision requires a GitHub repository URL')
+        spec['revision'] = github_revision(revision)
     if isinstance(archive, str) and '://' in archive:
         if sharing != 'source' or source_url:
             raise ValueError('Public imports require --sharing source. Supply only the project URL.')
         check_source_url(archive)
-        if re.fullmatch(r'https://github\.com/[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100}/?',archive):
+        if github:
             endpoint = '/api/github'
         else:
             parse_url(archive)
@@ -99,28 +119,88 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
 publish = upload
 
 
+class _Unconfirmed(RuntimeError):
+    """The server may have accepted a request whose receipt did not arrive."""
+
+
+class _BusyUpload(_Unconfirmed):
+    """Back off and refresh the receipt without shrinking the next PUT."""
+
+
 def _upload(src, spec, site, phrase, endpoint='/api/intake'):
     with requests.Session() as session:
         session.trust_env = False
         session.headers['Authorization'] = 'Scene ' + base64.b64encode(phrase.encode()).decode()
         def call(method, path, **kwargs):
-            response = session.request(method, site+path, timeout=(10,150), allow_redirects=False, **kwargs)
+            try:
+                response = session.request(method, site+path, timeout=(10,150), allow_redirects=False, **kwargs)
+            except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError,
+                    requests.exceptions.ContentDecodingError) as exc:
+                raise _Unconfirmed(f'{method} {path}: {type(exc).__name__}') from exc
             if not response.ok or response.is_redirect:
-                if response.status_code == 400 and spec.get('sharing')=='binary':
+                status = response.status_code
+                if method=='PUT' and status in (429,503):
+                    raise _BusyUpload(f'{method} {path}: HTTP {status}')
+                if status in (408, 429) or 500 <= status < 600:
+                    raise _Unconfirmed(f'{method} {path}: HTTP {status}')
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = None
+                detail = body.get('error') if isinstance(body, dict) else None
+                if status == 400 and method == 'PUT' and isinstance(body, dict):
+                    # Older Gate instances only provided a localized error.
+                    if body.get('code') == 'short_body' or ('code' not in body and isinstance(detail, str) and
+                            detail.startswith(('上传分块不完整', 'The incomplete chunk was not saved.'))):
+                        raise _Unconfirmed('Incomplete upload chunk')
+                if status == 400 and method == 'POST' and spec.get('sharing')=='binary':
                     raise ValueError('New projects require --sharing source for public reuse. Binary is for legacy jobs only.')
-                raise RuntimeError(f'VibeZoo {method} {path} returned HTTP {response.status_code}. Retry with the same request and phrase.')
-            return response.json()
-        info = call('POST', endpoint, json=spec)
+                reason = ' '+detail[:300] if isinstance(detail, str) else ''
+                raise RuntimeError(f'VibeZoo {method} {path} returned HTTP {status}.{reason}')
+            try:
+                return response.json()
+            except (json.JSONDecodeError, requests.exceptions.JSONDecodeError) as exc:
+                raise _Unconfirmed(f'{method} {path}: incomplete receipt') from exc
         if src is None:
-            return info
-        while info['state']=='receiving':
-            offset = info['offset']
-            if not re.fullmatch('[0-9a-f]{48}',info['id']) or not 0 <= offset <= spec['size']:
-                raise RuntimeError('Invalid upload receipt')
-            src.seek(offset)
-            data = src.read(8*1024**2)
-            info = call('PUT','/incoming/'+info['id'], data=data,
-                        headers={'Offset':str(offset),'Content-Type':'application/octet-stream'})
-            if info['state']=='receiving' and info['offset'] <= offset:
-                raise RuntimeError('No progress. Retry with the same file and phrase.')
-    return info
+            return call('POST', endpoint, json=spec)
+        ident, acknowledged, retries = None, 0, 0
+        chunk_size = 8 * 1024**2
+        pending = False
+        while True:
+            try:
+                # A PUT can commit before the reply is lost. Reopen by phrase
+                # and digest to recover the server's offset, never replay blindly.
+                info = call('POST', endpoint, json=spec)
+                first = True
+                while True:
+                    if (not isinstance(info, dict) or not isinstance(info.get('state'), str) or not info['state']
+                            or not isinstance(info.get('id'), str) or not re.fullmatch('[0-9a-f]{48}', info['id'])
+                            or (ident and info['id'] != ident)):
+                        raise RuntimeError('Invalid upload receipt. Check My projects before resubmitting.')
+                    ident = info['id']
+                    if info['state'] != 'receiving':
+                        return info
+                    offset = info.get('offset')
+                    if type(offset) is not int or not acknowledged <= offset <= spec['size']:
+                        raise RuntimeError('Unexpected upload offset. Check My projects before resubmitting.')
+                    if offset > acknowledged:
+                        retries = 0
+                    elif not first:
+                        raise RuntimeError('No progress. Retry with the same file and phrase.')
+                    elif pending:
+                        # The previous PUT failed without advancing Gate's offset.
+                        # Keep the smaller block for this connection, even after a successful PUT.
+                        chunk_size = max(64 * 1024, min(1024**2, chunk_size // 4))
+                    first, acknowledged = False, offset
+                    src.seek(offset)
+                    pending = True
+                    info = call('PUT','/incoming/'+ident, data=src.read(chunk_size),
+                                headers={'Offset':str(offset),'Content-Type':'application/octet-stream'})
+                    pending = False
+            except _Unconfirmed as exc:
+                if isinstance(exc,_BusyUpload):
+                    pending=False
+                if retries >= 3:
+                    raise RuntimeError(f'{exc}. Upload not confirmed. Check My projects or retry with the same file and phrase.') from exc
+                sleep(0.5 * 2**retries)
+                retries += 1

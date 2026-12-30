@@ -3,6 +3,15 @@ import re
 from urllib.parse import quote, unquote, urlsplit
 
 
+def github_revision(value):
+    """Canonical full GitHub commit ID. Branches and short hashes are ambiguous."""
+    if isinstance(value, str) and value.isascii():
+        revision = value.strip().lower()
+        if re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', revision):
+            return revision
+    raise ValueError('Expected a full 40- or 64-character GitHub commit hash')
+
+
 def _check(ok):
     if not ok:
         raise ValueError('Expected a public ModelScope or Hugging Face repository or ZIP URL')

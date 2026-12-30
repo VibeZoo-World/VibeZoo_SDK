@@ -34,7 +34,9 @@ def parser():
     cmds = parser.add_subparsers(dest='cmd', required=True)
     original = cmds.add_parser('source', help='Show the source page or download a public original')
     original.add_argument('asset_id', help='Gallery ID of a scene, actor or object')
-    original.add_argument('--source-archive', action='store_true', help='Explicitly save the separate source code ZIP, without a Blender model')
+    options = original.add_mutually_exclusive_group()
+    options.add_argument('--with-dependencies', action='store_true', help='Save a verified GLB or glTF with its external buffers and textures in a new ZIP')
+    options.add_argument('--source-archive', action='store_true', help='Explicitly save the separate source code ZIP, without a Blender model')
     original.add_argument('--output', help='Save the original to a new file. Omit to print links only.')
     run = cmds.add_parser('eval', help='Run a policy across scenes and seeds')
     run.add_argument('worlds', nargs='+')
@@ -46,7 +48,7 @@ def parser():
     run.add_argument('--target-actor', metavar='GALLERY_ID',
                      help='Unreal person_following target appearance, e.g. uz-animal-03')
     run.add_argument('--engine', choices=['unreal','web','mujoco'])
-    run.add_argument('--policy', choices=['vision','oracle','stationary','wrong_person','autopilot'], default='vision')
+    run.add_argument('--policy', choices=['vision','appearance','pace','oracle','stationary','wrong_person','autopilot'], default='vision')
     run.add_argument('--weights', help='A trained point-goal policy.json')
     run.add_argument('--clock', choices=['realtime', 'ticks', 'fixed'])
     run.add_argument('--dt', type=float, default=.14)
@@ -54,6 +56,7 @@ def parser():
     run.add_argument('--horizon', type=int)
     run.add_argument('--seed', type=int, action='append')
     run.add_argument('--randomize', action='store_true')
+    run.add_argument('--scenario', help='Named reset options in the world, e.g. crossing or quiet in Tide Market')
     run.add_argument('--geometry-only', action='store_false', dest='require_identity',
                      help='Allow spatial tests without a mask when using the oracle')
     rep = cmds.add_parser('replay', help='Re-score an episode and optionally reapply actions')
@@ -73,7 +76,17 @@ def parser():
     shot.add_argument('--receipt')
     create = cmds.add_parser('init')
     create.add_argument('path')
-    create.add_argument('--variant', choices=['campus','courtyard'], default='campus')
+    create.add_argument('--variant', choices=['campus','courtyard','academy','market'], default='campus')
+    create.add_argument('--seed', type=int, help='Recreate a market or academy layout from a 32-bit seed')
+    create.add_argument('--preview', metavar='FILE.html',
+                        help='Also write a standalone offline tour for an academy or market')
+    from .arena_runner import options as arena_options
+    arena_options(cmds.add_parser('arena', help='Run local MuJoCo tasks or a shared Gallery replay'), gallery=True)
+    lab = cmds.add_parser('navlab', help='Generate a local navigation experiment')
+    lab.add_argument('path', help='New output directory')
+    lab.add_argument('--variant', choices=['academy', 'market'], default='academy')
+    lab.add_argument('--seed', type=int, action='append', help='Layout seed, repeat for more layouts')
+    lab.add_argument('--zip', action='store_true', dest='archive', help='Also write a portable ZIP beside the directory')
     cmds.add_parser('check').add_argument('path')
     package = cmds.add_parser('pack')
     package.add_argument('path')
@@ -82,9 +95,12 @@ def parser():
     upload.add_argument('archive', help='Local ZIP up to 2 GB or a public ModelScope, Hugging Face or GitHub URL')
     upload.add_argument('--name', default='', help='Display name (required for a local ZIP)')
     upload.add_argument('--author', default='')
+    upload.add_argument('--parent-asset-id', help='Submit a complete improved version of this current Gallery ID')
+    upload.add_argument('--description', default='', help='Describe the project and any improvements (up to 500 characters)')
     upload.add_argument('--sharing', choices=['source','binary'], required=True,
                          help='Use source for public projects. Binary is only for resuming previous jobs.')
     upload.add_argument('--source-url')
+    upload.add_argument('--revision', default='', help='GitHub only. Pin a full 40- or 64-character commit hash.')
     upload.add_argument('--kind', choices=['model','ue','blend'], default='model')
     from .platforms import PLATFORMS
     export = cmds.add_parser('package-ue5',help='Package a Gallery scene as a UE5 binary for your target platform')
@@ -143,6 +159,20 @@ def main():
         elif cmd == 'replay':
             result = replay(args['episode'], args['gif'], args['rerun'], args['receipt'], video_path=args['video'])
             passed = result['status']=='passed' and result.get('rerun', result)['status']=='passed'
+        elif cmd == 'arena':
+            if args['path'].startswith(('https://', 'http://')):
+                from .arena_gallery import run_link
+                result = run_link(**args)
+            else:
+                if args.pop('verify', False):
+                    raise ValueError('Use --verify with a shared task link or --replay TRACE with a local world')
+                from .arena_runner import run
+                result = run(**args)
+            passed = True
+        elif cmd == 'navlab':
+            from .navlab import create
+            result = create(**args)
+            passed = True
         elif cmd in ('init','check','pack'):
             from . import project
             result = getattr(project, cmd)(**args)

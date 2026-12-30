@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>银杏书院 · VibeZoo</title>
+<style>
+ *{box-sizing:border-box}
+ :root{--cream:#fff9eb;--night:#181e1d;--line:rgba(255,255,255,.25);--gut:clamp(18px,3.4vw,60px)}
+ html,body{width:100%;height:100%;margin:0;overscroll-behavior:none;background:#181e1d;color:var(--cream);font-family:"Segoe UI","Microsoft YaHei",sans-serif}
+ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;cursor:grab;touch-action:none}
+ canvas:active{cursor:grabbing}
+ button,a{cursor:pointer;color:inherit;font:inherit;text-decoration:none;border:0;padding:0;background:transparent;touch-action:manipulation}
+ button:focus-visible,a:focus-visible{outline:3px solid #ffd487;outline-offset:3px}
+ button:hover,a:hover{color:#ffd487}
+ body::after{content:'';position:fixed;inset:0;background:linear-gradient(#0c191f9e,transparent 27%,transparent 74%,#121916a6);pointer-events:none}
+ body:not(.ready) header,body:not(.ready) footer,body:not(.ready) aside,.clean header,.clean footer,.clean #pad,.clean:after,
+ .task header,.task footer,.task aside,.task:after,.task #loading,.ready #loading{display:none}
+ .task canvas{position:static;width:512px;height:288px}
+ #loading{position:fixed;inset:0;display:grid;place-items:center;font-size:14px;letter-spacing:.08em}
+ header,aside,footer{position:fixed;z-index:2;user-select:none}
+ header{top:max(env(safe-area-inset-top),var(--gut));left:var(--gut);pointer-events:none;text-shadow:0 1px 9px #1422146e}
+ .signature{display:flex;gap:12px;align-items:center;font-size:13px;line-height:1.2}
+ .signature b{font-size:16px;letter-spacing:-.4px}
+ .signature i{width:1px;height:13px;background:var(--line)}
+ h1{font:500 clamp(34px,3.7vw,66px)/1.2 "STZhongsong","Noto Serif CJK SC",SimSun,Georgia,serif;margin:.28em 0 0;letter-spacing:.09em}
+ :lang(en) h1{letter-spacing:-.04em}
+ aside{right:var(--gut);top:max(env(safe-area-inset-top),var(--gut));display:flex;align-items:center;gap:8px}
+ #locale,#home,#hide{height:40px;min-width:40px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#161c1a66;font-size:13px;backdrop-filter:blur(14px)}
+ aside svg{display:block;width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.6}
+ .clean #locale,.clean #home{display:none}
+ .clean #hide{opacity:.35}
+ .clean #hide:is(:hover,:focus-visible){opacity:1}
+ footer{bottom:max(env(safe-area-inset-bottom),var(--gut));left:var(--gut);right:var(--gut);display:flex;align-items:end;justify-content:space-between;gap:15px;pointer-events:none}
+ #views{display:flex;align-items:center;border:1px solid var(--line);padding:5px;gap:3px;background:#131a19b8;border-radius:16px;backdrop-filter:blur(18px);pointer-events:auto}
+ #views button{font-size:14px;display:flex;align-items:center;justify-content:center;gap:10px;padding:14px clamp(13px,1.5vw,28px);min-height:44px;border-radius:11px;white-space:nowrap}
+ #views span{font:12px/1 Consolas,monospace;opacity:.65}
+ #views [aria-pressed=true]{background:var(--cream);color:var(--night)}
+ .hint{font-size:13px;opacity:.95;text-shadow:0 1px 6px #131918;margin-bottom:16px}
+ #pad{z-index:2;position:fixed;display:none;pointer-events:auto;left:var(--gut);bottom:calc(max(env(safe-area-inset-bottom),var(--gut)) + 76px);width:96px;height:96px;
+    touch-action:none;border-radius:50%;background:#151a184d;border:1px solid #fff9eb66;place-items:center;user-select:none}
+ #pad i{display:block;width:34px;height:34px;border-radius:50%;background:#fff9ebbb;box-shadow:0 2px 8px #0002}
+ @media(max-width:1050px){.hint{display:none}}
+ @media(max-width:740px),(pointer:coarse){
+   .hint{display:none} #pad{display:grid} .clean #pad{display:none}
+ }
+ @media(max-width:720px){
+   #views{width:100%;justify-content:space-between;border-radius:15px}
+   #views button{padding:5px;gap:3px;font-size:13px;flex-direction:column;flex:1}
+   #views span{font-size:10px}
+   :lang(en) #views button{font-size:clamp(10px,2.95vw,13px);white-space:normal;line-height:1.1}
+   h1{font-size:30px}
+   .signature{font-size:11px;gap:7px}
+   .signature b{font-size:14px}
+   #locale,#home,#hide{height:35px;min-width:35px;font-size:12px}
+   aside{gap:5px}
+ }
+ @media(max-width:357px){
+   .signature{gap:5px;font-size:10px}
+   .signature b{font-size:12px}
+   h1{font-size:24px;margin-top:10px}
+ }
+ @media(max-height:460px){
+   h1{font-size:23px} #pad{height:76px;width:76px}
+   #views button{min-height:32px;padding:4px 10px}
+   #pad{bottom:calc(var(--gut) + 57px)}
+ }
+</style>
+</head>
+<body>
+<canvas width="512" height="288" tabindex="0"></canvas>
+<div id="loading" role="status">VibeZoo　 ·　 银杏书院　 /　 Ginkgo Court</div>
+<header>
+ <div class="signature"><b>VibeZoo</b><i></i><span id="edition"></span><i></i><span>SEED <span id="seed"></span></span></div>
+ <h1 data-en="Ginkgo Court">银杏书院</h1>
+</header>
+<aside>
+ <a id="locale" href="?lang=en" data-en="中">EN</a>
+ <button id="home" aria-label="复位 / Reset" title="R"><svg viewBox="0 0 24 24"><path d="M4 4v6h6m-6 0a8 8 0 1 1 0 5"/></svg></button>
+ <button id="hide" aria-pressed="false" aria-label="显示或隐藏控件 / Toggle controls"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5M8 20H3v-5"/><circle cx="12" cy="12" r="2"/></svg></button>
+</aside>
+<footer>
+ <div id="pad" role="group"><i></i></div>
+ <nav id="views"></nav>
+ <div class="hint" data-en="Drag to look　·　WASD to walk　·　Scroll to zoom">拖动环视　·　WASD 行走　·　滚轮变焦</div>
+</footer>
+<script>
+function sceneError(){
+  if(!document.body.classList.contains('ready'))document.getElementById('loading').textContent=
+    location.protocol==='file:'&&!window.VZEmbedded?'请用本地服务器打开工程 / Serve this project over HTTP':'无法显示场景，请检查 WebGL 和工程文件 / Check WebGL and project files'
+}
+window.addEventListener('unhandledrejection',sceneError)
+window.addEventListener('error',sceneError)
+</script>
+<script src="./three.min.js"></script>
+<script src="./academy.js"></script>
+<script src="./campus.js"></script>
+</body>
+</html>

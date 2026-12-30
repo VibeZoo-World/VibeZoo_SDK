@@ -147,20 +147,80 @@ def gltf(geometry):
                            dict(bufferView=1,componentType=5123,count=36,type='SCALAR')])
 
 
-def init(path, variant='campus'):
+def _tour_page(cfg):
+    page = (TEMPLATES/'academy.html').read_text('utf-8')
+    if cfg.get('name') == 'Tide Market':
+        page = page.replace('Ginkgo Court', 'Tide Market').replace('银杏书院', '潮汐市集')
+    return page
+
+
+def _academy_preview(cfg, scene, deps):
+    """Inline only the SDK's own templates and pinned dependency, never a user page."""
+    data = dict(config=cfg, model=base64.b64encode(scene).decode('ascii'))
+    embedded = json.dumps(data, separators=(',',':'), allow_nan=False).replace('<', r'\u003c')
+    page = _tour_page(cfg)
+    scripts = {
+        'three.min.js': ('/*\n'+deps['THREE-LICENSE.md'].decode('utf-8')+'*/\n'
+                         +'window.VZEmbedded='+embedded+';\n'+deps['three.min.js'].decode('utf-8')),
+        'academy.js': (TEMPLATES/'academy.js').read_text('utf-8'),
+        'campus.js': (TEMPLATES/'campus.js').read_text('utf-8'),
+    }
+    for name, code in scripts.items():
+        tag = f'<script src="./{name}"></script>'
+        if page.count(tag) != 1:
+            raise ValueError(f'Missing script tag for {name}')
+        safe = code.replace('</script>',r'<\/script>')
+        page = page.replace(tag, '<script>\n'+safe+'\n</script>')
+    return page.encode('utf-8')
+
+
+def init(path, variant='campus', seed=None, preview=None):
+    """Create a native Web project, along with its portable model and task layout."""
+    generated = variant in ('academy', 'market')
+    if not generated and seed is not None:
+        raise ValueError('Layout seeds are available for academy and market')
     root = Path(path).resolve()
     if root.exists():
         raise FileExistsError(root)
-    deps = {name:dependency(name) for name in DEPENDENCIES}
+    if preview is not None:
+        if not generated:
+            raise ValueError('One-file previews are available for academy and market')
+        preview = Path(preview).resolve()
+        if preview.is_relative_to(root) or preview.suffix.lower() != '.html':
+            raise ValueError('Write the .html preview outside the project folder')
+        if preview.exists():
+            raise FileExistsError(preview)
     cfg = campus(variant)
+    if generated:
+        if variant == 'market':
+            from .market import build
+        else:
+            from .academy import build
+        cfg, scene = build(42 if seed is None else seed, cfg)
+    deps = {name:dependency(name) for name in DEPENDENCIES}
     root.mkdir(parents=True)
     for name, content in deps.items():
         (root/name).write_bytes(content)
-    for name in ('index.html', 'campus.js'):
-        shutil.copyfile(TEMPLATES/name, root/name)
+    shutil.copyfile(TEMPLATES/'campus.js', root/'campus.js')
+    if generated:
+        shutil.copyfile(TEMPLATES/'academy.js', root/'academy.js')
+        (root/'index.html').write_bytes(_tour_page(cfg).encode('utf-8'))
+        (root/cfg['scene']).write_bytes(scene)
+        for name in ('academy.js', 'campus.js', 'index.html'):
+            cfg['dependencies'][name] = checksum(root/name)
+    else:
+        shutil.copyfile(TEMPLATES/'index.html', root/'index.html')
+        save(root/'level.gltf', gltf(cfg['geometry']))
     save(root/'vibezoo.json', cfg)
-    save(root/'level.gltf', gltf(cfg['geometry']))
-    return check(root)
+    report = check(root)
+    if preview is not None and report['ok']:
+        page = _academy_preview(cfg, scene, deps)
+        preview.parent.mkdir(parents=True,exist_ok=True)
+        with preview.open('xb') as out:
+            out.write(page)
+        report['preview'] = dict(path=str(preview),size=len(page),
+                                 sha256=hashlib.sha256(page).hexdigest())
+    return report
 
 
 def check(path):
