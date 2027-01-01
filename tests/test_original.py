@@ -47,6 +47,85 @@ class OriginalAssetTests(unittest.TestCase):
         self.addCleanup(mock.stop)
         return mock.start()
 
+    def test_site_proxy_requires_explicit_available_decision_but_upstream_does_not(self):
+        self.metadata.update(download_transport='proxy', proxy_download='blocked', decision=False)
+        with self.assertRaisesRegex(ValueError, 'site cannot provide'):
+            vibezoo.source('a-sample', output=self.output)
+        self.fetch.assert_not_called()
+        for value in (False, None, 'true', 1):
+            self.metadata.update(proxy_download='allowed', decision=value)
+            with self.assertRaisesRegex(ValueError, 'site cannot provide'):
+                vibezoo.source('a-sample', output=self.output)
+        self.fetch.assert_not_called()
+        self.metadata.update(download_transport='upstream', proxy_download='blocked', decision=False)
+        saved = vibezoo.source('a-sample', output=self.output)
+        self.assertEqual(saved['saved_bytes'], len(b'glTFpayload'))
+        self.assertEqual(self.fetch.call_args.args[0], self.metadata['download_url'])
+
+    def test_licensed_bundle_is_a_zip_not_the_original_file(self):
+        body = archive({'model.glb': b'glTF model', 'LICENSE.txt': b'license'})
+        self.file.iter_content.return_value = [body]
+        self.metadata.update(download_transport='proxy', proxy_download='allowed', decision=True,
+                             download_kind='licensed_bundle', download_filename='a-sample.zip',
+                             original_status='verified_parts',
+                             original_file=dict(name='model.blend', size=1, sha256='0'*64, parts=[]),
+                             verified_entry=dict(path='model.glb', size=1, sha256='0'*64),
+                             download_bytes=1, sha256='0'*64)
+        with self.assertRaisesRegex(ValueError, r'\.zip'):
+            vibezoo.source('a-sample', output=self.output)
+        self.fetch.assert_not_called()
+        result = vibezoo.source('a-sample', output=self.output.with_suffix('.zip'))
+        self.assertEqual(result['saved_kind'], 'licensed_bundle')
+        self.assertFalse(result['original_verified'])
+        self.assertEqual(result['saved_sha256'], digest(body))
+        self.assertEqual(self.output.with_suffix('.zip').read_bytes(), body)
+
+    def test_licensed_bundle_rejects_unsafe_filename(self):
+        self.metadata.update(download_transport='proxy', proxy_download='allowed', decision=True,
+                             download_kind='licensed_bundle')
+        for filename in (None, '../asset.zip', 'folder\\asset.zip', 'CON.zip', 'bad?.zip', 'asset.blend'):
+            self.metadata['download_filename'] = filename
+            with self.assertRaisesRegex(ValueError, 'filename'):
+                vibezoo.source('a-sample', output=self.output.with_suffix('.zip'))
+        self.metadata.update(download_filename='asset.zip', download_transport='upstream')
+        with self.assertRaisesRegex(ValueError, 'site proxy'):
+            vibezoo.source('a-sample', output=self.output.with_suffix('.zip'))
+        self.fetch.assert_not_called()
+
+    def test_blocked_proxy_keeps_author_parts_available_for_local_restoration(self):
+        parts = [b'BLENDER', b'-data']
+        self.metadata.update(download_transport='proxy', proxy_download='blocked', decision=False,
+                             download_url=None, original_status='verified_parts', download_kind='verified_parts',
+                             original_file=dict(name='model.blend', size=sum(map(len, parts)),
+                                 sha256=digest(b''.join(parts)),
+                                 parts=[dict(url=f'https://author.example/{i}', size=len(p), sha256=digest(p))
+                                        for i, p in enumerate(parts)]))
+        self.file.iter_content.side_effect = [[part] for part in parts]
+        dest = self.output.with_suffix('.blend')
+        result = vibezoo.source('a-sample', output=dest)
+        self.assertTrue(result['original_verified'])
+        self.assertEqual(dest.read_bytes(), b''.join(parts))
+
+    def test_blocked_proxy_keeps_local_recipe_and_author_source_archive(self):
+        body = b'BLENDER-data'
+        self.metadata.update(download_transport='none', proxy_download='unknown', decision=False,
+                             download_url=None, original_status='verified_recipe', download_kind='verified_recipe',
+                             source_archive_url='https://author.example/source.zip',
+                             original_file=dict(name='model.blend', size=len(body), sha256=digest(body)))
+        def restore(original, stream):
+            stream.write(body)
+            return hashlib.sha256(body)
+        dest = self.output.with_suffix('.blend')
+        with patch('vibezoo.recipe.restore', side_effect=restore):
+            result = vibezoo.source('a-sample', output=dest)
+        self.assertTrue(result['original_verified'])
+        self.assertEqual(dest.read_bytes(), body)
+        zip_body = archive({'source.py': b'# source'})
+        self.file.iter_content.return_value = [zip_body]
+        saved = vibezoo.source('a-sample', output=self.output.with_suffix('.zip'), source_archive=True)
+        self.assertEqual(saved['saved_kind'], 'source_code')
+        self.assertEqual(self.fetch.call_args.args[0], self.metadata['source_archive_url'])
+
     def test_web_scene_requires_exact_reviewed_html_release_and_never_executes(self):
         content = b'<!doctype html><html><canvas></canvas></html>'
         project = 'https://github.com/studio/campus'

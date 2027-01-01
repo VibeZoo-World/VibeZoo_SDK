@@ -303,10 +303,26 @@ def source(asset_id, *, output=None, source_archive=False, with_dependencies=Fal
     url = data.get('download_url')
     expected = None
     size, checksum = data.get('download_bytes'), data.get('sha256')
+    licensed_bundle = not source_archive and data.get('download_kind') == 'licensed_bundle'
+    local_restore = not licensed_bundle and original and status in ('verified_recipe', 'verified_parts')
+    if licensed_bundle and data.get('download_transport') != 'proxy':
+        raise ValueError('A licensed bundle must be served by the site proxy')
+    if (not source_archive and data.get('download_transport') == 'proxy' and not local_restore
+            and (data.get('proxy_download') != 'allowed' or data.get('decision') is not True)):
+        raise ValueError('The site cannot provide this download. Check the author source page.')
     if source_archive:
         url = data.get('source_archive_url')
         if not url:
             raise ValueError('There is no separate source code ZIP for this asset.')
+        expected, size, checksum = '.zip', None, None
+    elif licensed_bundle:
+        filename = data.get('download_filename')
+        if (not isinstance(filename, str) or len(filename) > 255
+                or re.search(r'[<>:"/\\|?*\x00-\x1f]', filename)
+                or re.fullmatch(r'(?:aux|con|nul|prn|com[1-9]|lpt[1-9])(?:\..*)?', filename, re.I)
+                or filename.endswith((' ', '.')) or not filename.lower().endswith('.zip') or not url):
+            raise ValueError('Invalid licensed bundle download filename or URL')
+        # Original file hashes and sizes describe its contents, not the ZIP.
         expected, size, checksum = '.zip', None, None
     elif original and status == 'verified_recipe':
         expected = Path(original['name']).suffix.lower()
@@ -336,10 +352,10 @@ def source(asset_id, *, output=None, source_archive=False, with_dependencies=Fal
     digest = hashlib.sha256()
     with dest.open('x+b') as stream:
         try:
-            if original and status == 'verified_recipe':
+            if not licensed_bundle and original and status == 'verified_recipe':
                 from .recipe import restore
                 digest = restore(original, stream)
-            elif original and status == 'verified_parts':
+            elif not licensed_bundle and original and status == 'verified_parts':
                 for part in original['parts']:
                     digest = _stream(part['url'], stream, digest, size=part['size'],
                                      checksum=part['sha256'], retries=2)
@@ -351,13 +367,13 @@ def source(asset_id, *, output=None, source_archive=False, with_dependencies=Fal
             stream.seek(0)
             _check_type(dest, stream.read(4096), expected, verified_html=verified_html)
             if dest.suffix.lower() == '.zip':
-                _verify_archive(stream, data, source_archive)
+                _verify_archive(stream, {} if licensed_bundle else data, source_archive)
         except BaseException:
             stream.close()
             dest.unlink(missing_ok=True)
             raise
     saved_kind = 'source_code' if source_archive else data.get('download_kind', 'file')
-    verified = bool(not source_archive and (checksum or data.get('verified_entry')))
+    verified = bool(not source_archive and not licensed_bundle and (checksum or data.get('verified_entry')))
     if not source_archive and status == 'unverified_bundle':
         saved_kind = 'unverified_bundle'
         verified = False

@@ -1,12 +1,10 @@
 """Submit public projects to VibeZoo or request UE5 packages for Gallery scenes."""
-import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 from time import sleep
-from urllib.parse import urlsplit
 import zipfile
 
 import requests
@@ -14,6 +12,8 @@ import requests
 from .source_guard import check_archive, check_source_url, protected_digest
 from .hub_url import github_revision, parse_url
 from .platforms import platform_of
+from .auth import SITE, authorization
+from .metadata import details
 
 
 MAX_DIRECT_BYTES = 2_000_000_000
@@ -22,16 +22,22 @@ UPLOAD_MIGRATION = ('Upload the project first. Once listed, use its Gallery ID a
 __all__ = ['upload','export']
 
 
-def _task_phrase(site, phrase):
-    phrase = phrase or os.environ.get('VIBEZOO_PHRASE', '')
-    endpoint = urlsplit(site)
-    if not phrase or (site != 'https://vibezoo.world' and endpoint.hostname not in ('127.0.0.1','localhost')):
-        raise ValueError('Use VIBEZOO_PHRASE with https://vibezoo.world or a local test instance')
-    return phrase
+def _submit(src, spec, site, auth, request_id, endpoint='/api/intake', *, resume=True):
+    if auth.startswith('Bearer '):
+        if request_id is None:
+            # A repeat run or a process restart must rediscover the same server receipt.
+            identity = json.dumps([endpoint, spec], sort_keys=True, separators=(',', ':'), allow_nan=False)
+            request_id = hashlib.sha256(identity.encode()).hexdigest()[:32]
+        if not isinstance(request_id, str) or not re.fullmatch('[0-9a-f]{32}', request_id):
+            raise ValueError('Use 32 lowercase hexadecimal characters for request_id')
+        spec['request_id'] = request_id
+    elif request_id is not None:
+        raise ValueError('request_id requires an agent token')
+    return _upload(src, spec, site, auth, endpoint, resume=resume)
 
 
 def export(asset_id, *, platform, task='Tracking', request='', author='',
-           site='https://vibezoo.world', phrase=None):
+           site=SITE, phrase=None, token=None, request_id=None):
     """Request a UE5 package for a Gallery scene. Follow this task with MCP task_status."""
     if not isinstance(asset_id,str) or not re.fullmatch(r'[a-z0-9_-]{1,90}',asset_id):
         raise ValueError('Provide a Gallery asset ID')
@@ -40,15 +46,21 @@ def export(asset_id, *, platform, task='Tracking', request='', author='',
     if task not in ('Tracking','Navigation'):
         raise ValueError('Choose Tracking or Navigation')
     spec = dict(asset_id=asset_id, platform=platform_of(platform), task=task, request=request, author=author)
-    return _upload(None, spec, site, _task_phrase(site,phrase), '/api/worlds')
+    return _submit(None, spec, site, authorization(site, phrase, token), request_id, '/api/worlds')
 
 
 def upload(archive, *, name='', sharing, source_url=None, kind='model', author='', revision='',
-           site='https://vibezoo.world', phrase=None, parent_asset_id=None, description='', **legacy):
+           site=SITE, phrase=None, token=None, request_id=None, parent_asset_id=None, description='',
+           metadata=None, cover=None, photos=None, cover_index=None, role=None, scope=None,
+           labels=None, location=None, license_note=None, title_en=None, description_en=None,
+           entry='', license='', resume=True, **legacy):
     """Submit a project or a complete improved version of an existing Gallery asset.
 
     Use the current public Gallery ID for parent_asset_id. A GitHub revision
     pins the upstream commit and is independent of the Gallery version.
+    Pass a local cover path, extra photos and Gallery role/labels in this call.
+    Repeating an identical token-based submission reuses the receipt. Supply
+    a new 32-character hexadecimal request_id for a deliberate duplicate.
     """
     # Older clients sent inactive options even for a listing-only submission.
     if legacy:
@@ -57,12 +69,21 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
             raise TypeError('Unexpected upload argument: ' + sorted(unknown)[0])
         if legacy.get('sim_ready') is not False:
             raise ValueError(UPLOAD_MIGRATION)
-    phrase = _task_phrase(site, phrase)
+    auth = authorization(site, phrase, token)
     if sharing not in ('binary','source'):
-        raise ValueError('Use sharing="source" for a public project')
+        raise ValueError('Use sharing="source" or sharing="binary"')
+    if kind not in ('model', 'blend', 'ue'):
+        raise ValueError('Use model, blend or ue for kind')
+    if not isinstance(name, str) or len(name) > 100 or not isinstance(author, str) or len(author) > 80:
+        raise ValueError('Use up to 100 characters for name and 80 for author')
     if not isinstance(description, str) or len(description) > 500:
         raise ValueError('Use a description of up to 500 characters')
     spec = dict(name=name, kind=kind, description=description, sharing=sharing, sim_ready=False, author=author)
+    presentation = details(metadata, cover=cover, photos=photos, cover_index=cover_index, role=role,
+                           scope=scope, labels=labels, location=location, license_note=license_note,
+                           title_en=title_en, description_en=description_en)
+    if presentation:
+        spec['metadata'] = presentation
     if parent_asset_id is not None:
         if not isinstance(parent_asset_id, str) or not re.fullmatch(r'[a-z0-9_-]{1,90}', parent_asset_id):
             raise ValueError('Use the current Gallery asset ID for parent_asset_id')
@@ -79,13 +100,24 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
         if sharing != 'source' or source_url:
             raise ValueError('Public imports require --sharing source. Supply only the project URL.')
         check_source_url(archive)
+        if entry:
+            if (not isinstance(entry, str) or len(entry) > 500 or re.search(r'[:\\\x00-\x1f]', entry)
+                    or any(part in ('', '.', '..') for part in entry.split('/'))):
+                raise ValueError('Use a project-relative entry')
+            spec['entry'] = entry
+        if license:
+            if not github or not isinstance(license, str) or len(license) > 300:
+                raise ValueError('Only GitHub imports take a license of up to 300 characters')
+            spec['license'] = license
         if github:
             endpoint = '/api/github'
         else:
             parse_url(archive)
             endpoint = '/api/import'
-        return _upload(None, dict(spec, url=archive), site, phrase, endpoint)
-    if not name:
+        return _submit(None, dict(spec, url=archive), site, auth, request_id, endpoint)
+    if entry or license:
+        raise ValueError('Use entry or license only with a repository import')
+    if not name.strip():
         raise ValueError('A local ZIP requires --name')
     if sharing == 'source':
         spec['public_archive'] = True
@@ -112,7 +144,7 @@ def upload(archive, *, name='', sharing, source_url=None, kind='model', author='
         spec.update(size=src.tell(), sha256=digest.hexdigest())
         if sharing=='source' and protected_digest(spec['sha256']):
             raise ValueError('Protected UnrealZoo package cannot be submitted as scene source')
-        return _upload(src, spec, site, phrase)
+        return _submit(src, spec, site, auth, request_id, resume=resume)
 
 
 # Preserve imports in scripts written before the upload command.
@@ -127,10 +159,10 @@ class _BusyUpload(_Unconfirmed):
     """Back off and refresh the receipt without shrinking the next PUT."""
 
 
-def _upload(src, spec, site, phrase, endpoint='/api/intake'):
+def _upload(src, spec, site, auth, endpoint='/api/intake', *, resume=True):
     with requests.Session() as session:
         session.trust_env = False
-        session.headers['Authorization'] = 'Scene ' + base64.b64encode(phrase.encode()).decode()
+        session.headers['Authorization'] = auth
         def call(method, path, **kwargs):
             try:
                 response = session.request(method, site+path, timeout=(10,150), allow_redirects=False, **kwargs)
@@ -159,22 +191,24 @@ def _upload(src, spec, site, phrase, endpoint='/api/intake'):
                 return response.json()
             except (json.JSONDecodeError, requests.exceptions.JSONDecodeError) as exc:
                 raise _Unconfirmed(f'{method} {path}: incomplete receipt') from exc
-        if src is None:
-            return call('POST', endpoint, json=spec)
         ident, acknowledged, retries = None, 0, 0
         chunk_size = 8 * 1024**2
         pending = False
         while True:
             try:
-                # A PUT can commit before the reply is lost. Reopen by phrase
-                # and digest to recover the server's offset, never replay blindly.
+                # The registration and each PUT may commit before a reply is lost.
+                # Reopen with the same request ID or phrase and same metadata.
                 info = call('POST', endpoint, json=spec)
+                if src is None:
+                    return info
                 first = True
                 while True:
                     if (not isinstance(info, dict) or not isinstance(info.get('state'), str) or not info['state']
                             or not isinstance(info.get('id'), str) or not re.fullmatch('[0-9a-f]{48}', info['id'])
                             or (ident and info['id'] != ident)):
                         raise RuntimeError('Invalid upload receipt. Check My projects before resubmitting.')
+                    if ident is None and not resume and info['state'] == 'receiving' and info.get('offset'):
+                        raise RuntimeError('Partial upload found. Use resume=True to continue it.')
                     ident = info['id']
                     if info['state'] != 'receiving':
                         return info
@@ -184,7 +218,7 @@ def _upload(src, spec, site, phrase, endpoint='/api/intake'):
                     if offset > acknowledged:
                         retries = 0
                     elif not first:
-                        raise RuntimeError('No progress. Retry with the same file and phrase.')
+                        raise RuntimeError('No progress. Retry the same submission.')
                     elif pending:
                         # The previous PUT failed without advancing Gate's offset.
                         # Keep the smaller block for this connection, even after a successful PUT.
@@ -199,6 +233,6 @@ def _upload(src, spec, site, phrase, endpoint='/api/intake'):
                 if isinstance(exc,_BusyUpload):
                     pending=False
                 if retries >= 3:
-                    raise RuntimeError(f'{exc}. Upload not confirmed. Check My projects or retry with the same file and phrase.') from exc
+                    raise RuntimeError(f'{exc}. Upload not confirmed. Check My projects or retry the same submission.') from exc
                 sleep(0.5 * 2**retries)
                 retries += 1

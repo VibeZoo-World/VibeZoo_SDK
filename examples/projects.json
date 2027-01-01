@@ -1,0 +1,19 @@
+[
+  {
+    "archive": "campus.zip",
+    "name": "Campus",
+    "sharing": "binary",
+    "cover": "campus.png",
+    "photos": [{"path": "entrance.jpg", "caption": "Entrance"}],
+    "role": "scene",
+    "labels": ["campus"],
+    "metadata": {"title_en": "Campus"}
+  },
+  {
+    "archive": "robot.zip",
+    "name": "Robot",
+    "sharing": "binary",
+    "role": "robot",
+    "cover": "robot.png"
+  }
+]
